@@ -49,21 +49,27 @@
 
   <div class="timeline-wrap">
     <div id="timeline" class="timeline" dir="ltr">
-      <div id="tl-segs"></div>
+      <canvas id="tl-act"></canvas>
       <div id="tl-fill" class="tl-fill"></div>
+      <div id="tl-segs"></div>
       <div id="tl-head" class="tl-head"></div>
     </div>
     <div class="times" dir="ltr"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
   </div>
+  <div id="chips" class="chips"></div>
 
   <div class="transport" dir="ltr">
-    <button class="tr-btn" data-skip="-30">−30</button>
+    <button id="prev-seg" class="tr-btn seg-jump" aria-label="לקטע הקודם"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 9 12l10 7z"/></svg><span>קטע</span></button>
     <button class="tr-btn" data-skip="-10">−10</button>
     <button id="play" class="play-btn" aria-label="נגן">▶</button>
     <button class="tr-btn" data-skip="10">+10</button>
-    <button class="tr-btn" data-skip="30">+30</button>
+    <button id="next-seg" class="tr-btn seg-jump" aria-label="לקטע הבא"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z"/></svg><span>קטע</span></button>
   </div>
-  <div class="speed-row"><button id="speed" class="chip">מהירות 1×</button></div>
+  <div class="speed-row" dir="ltr">
+    <button class="chip" data-skip="-30">−30</button>
+    <button id="speed" class="chip">מהירות 1×</button>
+    <button class="chip" data-skip="30">+30</button>
+  </div>
 
   <div class="mark-zone">
     <button id="mark" class="mark-btn">
@@ -76,6 +82,7 @@
     </div>
   </div>
 
+  <div class="list-head"><h2>הקטעים</h2><span id="seg-count"></span></div>
   <ul id="segs" class="segs"></ul>
   <p id="segs-empty" class="hint center">עוד אין קטעים. לחץ "סמן התחלה" כששומעים משהו חשוב, ושוב בסופו.</p>
 
@@ -83,6 +90,34 @@
     <button id="export" class="export-btn" disabled>שלח את כל הקטעים</button>
   </div>
 </section>
+
+<!-- SEGMENT EDITOR (zoom) -->
+<div id="editor" class="sheet" hidden>
+  <div class="sheet-card">
+    <div class="ed-head">
+      <span id="ed-num" class="ed-num">1</span>
+      <input id="ed-name" class="seg-name" placeholder="שם הקטע" enterkeyhint="done">
+      <button id="ed-close" class="icon-btn" aria-label="סגור">✕</button>
+    </div>
+    <div id="zoom" class="zoom" dir="ltr"><canvas id="zoom-c"></canvas></div>
+    <p class="hint center">גרור את הידיות כדי לכוונן. נגיעה במקום אחר מזיזה את ההשמעה לשם.</p>
+    <div class="ed-edges" dir="ltr">
+      <div class="ed-edge">
+        <small>התחלה</small><b id="ed-start">0:00</b>
+        <div class="nudge"><button data-n="start,-0.5">−½</button><button data-n="start,0.5">+½</button><button data-h="start">כאן</button></div>
+      </div>
+      <div class="ed-mid"><button id="ed-play" class="play-btn sm" aria-label="השמע קטע">▶</button><small id="ed-dur">0:00</small></div>
+      <div class="ed-edge">
+        <small>סוף</small><b id="ed-end">0:00</b>
+        <div class="nudge"><button data-n="end,-0.5">−½</button><button data-n="end,0.5">+½</button><button data-h="end">כאן</button></div>
+      </div>
+    </div>
+    <div class="ed-actions">
+      <button id="ed-share" class="soft-btn">שלח את הקטע</button>
+      <button id="ed-del" class="soft-btn danger">מחק</button>
+    </div>
+  </div>
+</div>
 
 <!-- SETTINGS SHEET -->
 <div id="sheet" class="sheet" hidden>
@@ -98,7 +133,7 @@
       <h4>סימון מהאוזניות</h4>
       <p>כפתור "הבא" באוזניות (בדרך כלל לחיצה כפולה) מסמן התחלה וסוף. כפתור "הקודם" (לחיצה משולשת) תופס את 30 השניות האחרונות.</p>
       <h4>במקלדת (אייפד)</h4>
-      <p>רווח: נגן/עצור · M: סמן · חצים: 10 שניות</p>
+      <p>רווח: נגן/עצור · M: סמן · ימינה/שמאלה: 10 שניות · למעלה/למטה: קטע קודם/הבא</p>
       <h4>שליחה לגוגל דרייב</h4>
       <p>"שלח את כל הקטעים" פותח את תפריט השיתוף. בוחרים "Drive", בוחרים תיקייה ושומרים.</p>
     </div>

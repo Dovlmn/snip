@@ -6,6 +6,27 @@ const rd = async (blob, off, len) =>
 const fourcc = (dv, o) =>
   String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
 
+/* ---------------- activity map (no decoding) ----------------
+   Compressed frame size tracks how much is going on in the sound:
+   silence makes small frames, speech and music larger ones. An approximation, not a waveform. */
+function frameActivity(times, sizes) {
+  const n = sizes.length; const step = Math.max(1, Math.floor(n / 5000)); const smp = [];
+  for (let i = 0; i < n; i += step) smp.push(sizes[i]);
+  smp.sort((a, b) => a - b);
+  const lo = smp[Math.floor(smp.length * 0.05)] || 0, hi = Math.max(lo + 1, smp[Math.floor(smp.length * 0.985)] || lo + 1);
+  return async (t0, t1, m) => {
+    const out = new Float32Array(m); let a = 0, b = n;
+    while (a < b) { const c = (a + b) >> 1; if (times[c] < t0) a = c + 1; else b = c; }
+    let i = a;
+    for (let k = 0; k < m; k++) {
+      const be = t0 + (k + 1) * (t1 - t0) / m; let sum = 0, c = 0;
+      while (i < n && times[i] < be) { sum += sizes[i]; c++; i++; }
+      out[k] = c ? Math.min(1, Math.max(0, (sum / c - lo) / (hi - lo))) : (k ? out[k - 1] : 0);
+    }
+    return out;
+  };
+}
+
 /* ---------------- format detection ---------------- */
 export async function openAudio(blob) {
   const head = await rd(blob, 0, Math.min(16, blob.size));
@@ -130,8 +151,9 @@ async function openMp4(blob) {
     } }
 
   const duration = (starts[n] - shift) / timescale;
+  const secs = new Float64Array(n); for (let i = 0; i < n; i++) secs[i] = (starts[i] - shift) / timescale;
   return {
-    kind: 'm4a', ext: 'm4a', mime: 'audio/mp4', duration,
+    kind: 'm4a', ext: 'm4a', mime: 'audio/mp4', duration, activity: frameActivity(secs, sizes),
     async cut(t0, t1) { return cutMp4(blob, { timescale, sizes, starts, offsets, stsd, n, shift }, t0, t1); },
   };
 }
@@ -212,9 +234,20 @@ async function openWav(blob) {
     off += 8 + len + (len & 1);
   }
   if (!fmt || !dataOff) throw new Error('קובץ WAV פגום');
-  const f = new DataView(fmt.buffer); const byteRate = f.getUint32(8, true), align = f.getUint16(12, true);
+  const f = new DataView(fmt.buffer); const byteRate = f.getUint32(8, true), align = f.getUint16(12, true), bits = f.getUint16(14, true);
   return {
     kind: 'wav', ext: 'wav', mime: 'audio/wav', duration: dataLen / byteRate,
+    async activity(t0, t1, m) { // sample a small window per bucket
+      const out = new Float32Array(m); if (bits !== 16) return out.fill(0.5);
+      for (let k = 0; k < m; k++) {
+        const t = t0 + (k + 0.5) * (t1 - t0) / m; const o = Math.floor(t * byteRate / align) * align;
+        if (o < 0 || o >= dataLen) continue;
+        const dv = await rd(blob, dataOff + o, Math.min(2048, dataLen - o)); let ss = 0, c = 0;
+        for (let j = 0; j + 1 < dv.byteLength; j += 2) { const v = dv.getInt16(j, true); ss += v * v; c++; }
+        out[k] = c ? Math.min(1, Math.sqrt(Math.sqrt(ss / c) / 12000)) : 0;
+      }
+      return out;
+    },
     async cut(t0, t1) {
       const s = Math.floor(t0 * byteRate / align) * align, e = Math.min(dataLen, Math.ceil(t1 * byteRate / align) * align);
       const len = e - s;
@@ -262,8 +295,9 @@ async function openMp3(blob) {
   }
   if (!offs.length) throw new Error('קובץ MP3 פגום');
   offs.push(pos); times.push(t);
+  const fsz = new Float64Array(offs.length - 1); for (let i = 0; i < fsz.length; i++) fsz[i] = offs[i + 1] - offs[i];
   return {
-    kind: 'mp3', ext: 'mp3', mime: 'audio/mpeg', duration: t,
+    kind: 'mp3', ext: 'mp3', mime: 'audio/mpeg', duration: t, activity: frameActivity(Float64Array.from(times.slice(0, -1)), fsz),
     async cut(t0, t1) {
       let a = 0; while (a < times.length - 2 && times[a + 1] <= t0) a++;
       let b = a; while (b < times.length - 2 && times[b + 1] < t1) b++;

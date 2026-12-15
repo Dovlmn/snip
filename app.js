@@ -3,7 +3,7 @@ import { openAudio } from './cutter.js';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const audio = $('#audio');
-const COLORS = ['--seg1', '--seg2', '--seg3', '--seg4', '--seg5', '--seg6'];
+const COLORS = ['#14b8a6', '#f59e0b', '#6366f1', '#ec4899', '#22c55e', '#0ea5e9', '#ef4444', '#a855f7'];
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
 
 /* ---------- local storage (IndexedDB, on this device only) ---------- */
@@ -25,29 +25,64 @@ const kvGet = k => tx('kv', 'readonly', s => s.get(k));
 const kvSet = (k, v) => tx('kv', 'readwrite', s => s.put(v, k));
 
 /* ---------- state ---------- */
-let src = null;          // cutter handle
-let url = null;          // object URL for playback
-let P = null;            // project {id, fileName, title, segs, pos, duration, updated}
-let openId = null;       // segment awaiting its end
-let previewEnd = null;   // stop time when previewing a segment
+let src = null, url = null, P = null;
+let openId = null;        // segment awaiting its end
+let previewEnd = null;    // stop time when previewing
+let editId = null;        // segment open in the zoom editor
 let settings = { preroll: 3, naming: 'full', speed: 1 };
-let saveT = null;
+let saveT = null, actMain = null, lastCur = null;
 
 const fmt = t => { t = Math.max(0, t || 0); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = Math.floor(t % 60);
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const fmtF = t => fmt(t) + '.' + Math.floor(((t || 0) % 1) * 10);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const dur = () => (src && src.duration) || audio.duration || 0;
 const now = () => audio.currentTime || 0;
 const uid = () => Math.random().toString(36).slice(2, 9);
+const colorOf = i => COLORS[i % COLORS.length];
+const segIndex = s => P.segs.indexOf(s);
+const segEnd = s => s.end ?? now();
+const curSeg = () => { const t = now(); return P && P.segs.find(s => t >= s.start && t < segEnd(s)); };
 
 function save() { clearTimeout(saveT); saveT = setTimeout(() => { if (P) { P.pos = now(); P.updated = Date.now(); dbPut(P); } }, 400); }
-
 function toast(msg, action, fn, ms = 3500) {
   const t = $('#toast'); t.innerHTML = ''; t.append(msg);
   if (action) { const b = document.createElement('button'); b.textContent = action; b.onclick = () => { t.hidden = true; fn(); }; t.append(b); }
   t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms);
 }
 const busy = (on, text) => { $('#busy').hidden = !on; if (text) $('#busy-text').textContent = text; };
+const vibrate = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } };
+
+/* ---------- loudness map: decode small cut-outs locally, fall back to frame sizes ---------- */
+let decodeOK = true, decodeWorked = false, dq = Promise.resolve();
+const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+function decodeRms(t0, t1, n, urgent) { // decodes run one at a time; the zoom view jumps the queue
+  const job = () => decodeRmsNow(t0, t1, n);
+  if (urgent) return job();
+  const p = dq.then(job); dq = p.catch(() => { }); return p;
+}
+async function decodeRmsNow(t0, t1, n) {
+  const blob = await src.cut(t0, t1); const ab = await blob.arrayBuffer(); const ctx = new OAC(1, 1, 44100);
+  const buf = await new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
+  decodeWorked = true;
+  const ch = buf.getChannelData(0); const out = new Float32Array(n); const per = ch.length / n;
+  for (let k = 0; k < n; k++) { const a = Math.floor(k * per), b = Math.floor((k + 1) * per); let ss = 0;
+    for (let i = a; i < b; i += 4) ss += ch[i] * ch[i]; const rms = Math.sqrt(ss / Math.max(1, (b - a) / 4));
+    out[k] = clamp((20 * Math.log10(rms + 1e-9) + 52) / 46, 0, 1); }
+  return out;
+}
+async function loudness(t0, t1, n, onPart) {
+  if (decodeOK) try {
+    if (t1 - t0 <= 300) return await decodeRms(t0, t1, n, true);
+    const out = new Float32Array(n); const step = (t1 - t0) / n; let fails = 0;
+    for (let k = 0; k < n; k++) { const c = t0 + (k + 0.5) * step;
+      try { out[k] = (await decodeRms(Math.max(0, c - 0.35), Math.min(dur(), c + 0.35), 1))[0]; }
+      catch (e) { if (++fails > 5 && fails > k / 2) throw e; out[k] = k ? out[k - 1] : 0; }
+      if (onPart && k % 6 === 5) onPart(out); }
+    return out;
+  } catch (e) { if (!decodeWorked) decodeOK = false; }
+  return src.activity ? src.activity(t0, t1, n) : new Float32Array(n).fill(0.5);
+}
 
 /* ---------- home ---------- */
 async function renderRecent() {
@@ -56,10 +91,9 @@ async function renderRecent() {
   const ul = $('#recent'); ul.innerHTML = '';
   for (const p of all) {
     const li = document.createElement('li');
-    const d = new Date(p.updated);
     li.innerHTML = `<div class="rt"><b></b><span></span></div><button aria-label="מחק">🗑</button>`;
     li.querySelector('b').textContent = p.title || p.fileName;
-    li.querySelector('span').textContent = `${p.segs.length} קטעים · ${d.toLocaleDateString('he-IL')} · ${p.fileName}`;
+    li.querySelector('span').textContent = `${p.segs.length} קטעים · ${new Date(p.updated).toLocaleDateString('he-IL')} · ${p.fileName}`;
     li.querySelector('.rt').onclick = () => { toast(`בחר את הקובץ "${p.fileName}"`); $('#filepick').click(); };
     li.querySelector('button').onclick = async () => {
       await dbDel(p.id); renderRecent();
@@ -68,21 +102,14 @@ async function renderRecent() {
     ul.append(li);
   }
 }
-
-$('#filepick').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (f) loadFile(f);
-});
+$('#filepick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
 async function loadFile(f) {
   busy(true, 'פותח את ההקלטה…');
-  try {
-    src = await openAudio(f);
-  } catch (err) { busy(false); toast(err.message || 'לא הצלחתי לפתוח את הקובץ', null, null, 5000); return; }
+  try { src = await openAudio(f); }
+  catch (err) { busy(false); toast(err.message || 'לא הצלחתי לפתוח את הקובץ', null, null, 5000); return; }
   if (url) URL.revokeObjectURL(url);
-  url = URL.createObjectURL(f);
-  audio.src = url;
-  src.file = f;
+  url = URL.createObjectURL(f); audio.src = url;
   const id = f.name + '|' + f.size;
   P = (await dbGet(id)) || { id, fileName: f.name, title: f.name.replace(/\.[^.]+$/, ''), segs: [], pos: 0, created: Date.now() };
   P.duration = src.duration; P.updated = Date.now(); dbPut(P);
@@ -93,169 +120,268 @@ async function loadFile(f) {
   if (P.pos) audio.currentTime = Math.min(P.pos, dur() - 1);
   busy(false);
   $('#home').hidden = true; $('#player').hidden = false;
-  setupMediaSession();
-  renderAll();
+  actMain = null; drawActivity();
+  setupMediaSession(); renderAll();
   if (P.segs.length) toast(`ממשיכים מ-${fmt(P.pos)} · ${P.segs.length} קטעים שמורים`);
 }
-
-$('#back').onclick = () => { audio.pause(); save(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); };
+$('#back').onclick = () => { audio.pause(); save(); closeEditor(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); };
 $('#title').oninput = e => { P.title = e.target.value; save(); };
 
 /* ---------- transport ---------- */
 const playBtn = $('#play');
 playBtn.onclick = () => audio.paused ? audio.play() : audio.pause();
-audio.onplay = audio.onpause = () => { playBtn.textContent = audio.paused ? '▶' : '❚❚'; if (audio.paused) save(); setMSState(); };
-$$('[data-skip]').forEach(b => b.onclick = () => seek(now() + +b.dataset.skip));
-function seek(t) { previewEnd = null; audio.currentTime = clamp(t, 0, dur()); tick(); save(); }
-$('#speed').onclick = () => {
-  settings.speed = SPEEDS[(SPEEDS.indexOf(settings.speed) + 1) % SPEEDS.length];
-  audio.playbackRate = settings.speed; kvSet('settings', settings); renderSpeed();
+audio.onplay = audio.onpause = () => {
+  const sym = audio.paused ? '▶' : '❚❚'; playBtn.textContent = sym;
+  if (editId) $('#ed-play').textContent = audio.paused ? '▶' : '❚❚';
+  if (audio.paused) save(); setMSState(); renderListState();
 };
+$$('[data-skip]').forEach(b => b.onclick = () => seek(now() + +b.dataset.skip));
+function seek(t, keepPreview) { if (!keepPreview) previewEnd = null; audio.currentTime = clamp(t, 0, dur()); tick(); save(); }
+$('#speed').onclick = () => { settings.speed = SPEEDS[(SPEEDS.indexOf(settings.speed) + 1) % SPEEDS.length];
+  audio.playbackRate = settings.speed; kvSet('settings', settings); renderSpeed(); };
 const renderSpeed = () => $('#speed').innerHTML = `מהירות <bdi dir="ltr">${settings.speed}×</bdi>`;
 
-// timeline seek (tap / drag)
+function jumpSeg(dir) {
+  if (!P.segs.length) return toast('עוד אין קטעים');
+  const t = now(); let target;
+  if (dir > 0) target = P.segs.find(s => s.start > t + 0.5);
+  else { const c = curSeg(); target = (c && t - c.start > 2) ? c : [...P.segs].reverse().find(s => s.start < t - 0.5 && s !== c); }
+  if (!target) return toast(dir > 0 ? 'זה הקטע האחרון' : 'זה הקטע הראשון');
+  seek(target.start); if (audio.paused) audio.play();
+}
+$('#prev-seg').onclick = () => jumpSeg(-1);
+$('#next-seg').onclick = () => jumpSeg(1);
+
+// timeline: tap a segment to jump to it, elsewhere to seek; drag to scrub
 const tl = $('#timeline');
-function tlSeek(e) { const r = tl.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * dur()); }
-tl.addEventListener('pointerdown', e => { tl.setPointerCapture(e.pointerId); tlSeek(e);
-  const mv = ev => tlSeek(ev); tl.addEventListener('pointermove', mv);
-  tl.addEventListener('pointerup', () => tl.removeEventListener('pointermove', mv), { once: true }); });
+function tlTime(e) { const r = tl.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 1) * dur(); }
+tl.addEventListener('pointerdown', e => {
+  tl.setPointerCapture(e.pointerId); const t0 = tlTime(e); let moved = false;
+  const mv = ev => { moved = true; seek(tlTime(ev)); };
+  tl.addEventListener('pointermove', mv);
+  tl.addEventListener('pointerup', ev => { tl.removeEventListener('pointermove', mv);
+    if (!moved) { const s = P.segs.find(x => t0 >= x.start && t0 <= segEnd(x)); seek(s ? s.start : t0); } }, { once: true });
+});
+
+async function drawActivity() {
+  const cv = $('#tl-act'); const r = cv.getBoundingClientRect(); if (!r.width || !src || !src.activity) return;
+  const dpr = devicePixelRatio || 1; cv.width = r.width * dpr; cv.height = r.height * dpr;
+  const n = Math.floor(r.width / 3);
+  if (!actMain || actMain.length !== n) {
+    const mine = src; actMain = new Float32Array(n);
+    loudness(0, dur(), n, part => { if (src === mine) { actMain = part; paintActivity(); } })
+      .then(v => { if (src === mine) { actMain = v; paintActivity(); } });
+  }
+  paintActivity();
+}
+function paintActivity() {
+  const cv = $('#tl-act'); const r = cv.getBoundingClientRect(); if (!r.width || !actMain) return;
+  const dpr = devicePixelRatio || 1; const n = actMain.length;
+  if (cv.width !== Math.round(r.width * dpr)) { cv.width = r.width * dpr; cv.height = r.height * dpr; }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height); const bw = r.width / n;
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue('--mut').trim() || '#889';
+  g.globalAlpha = 0.35;
+  for (let k = 0; k < n; k++) { const h = 3 + actMain[k] * (r.height - 10); g.fillRect(k * bw, (r.height - h) / 2, Math.max(1, bw - 1), h); }
+}
+window.addEventListener('resize', () => { paintActivity(); if (editId) drawZoom(); });
 
 function tick() {
+  if (!P) return;
   const t = now(), d = dur() || 1;
   $('#t-cur').textContent = fmt(t); $('#t-dur').textContent = fmt(d);
   const pct = (t / d * 100) + '%';
   $('#tl-fill').style.width = pct; $('#tl-head').style.left = `calc(${pct} - 1px)`;
   if (previewEnd != null && t >= previewEnd) { audio.pause(); previewEnd = null; }
-  if (openId) { renderOpenLive(); renderTimelineSegs(); }
+  if (openId) { renderTimelineSegs(); const s = P.segs.find(x => x.id === openId); const tm = s && document.querySelector(`.ch[data-id="${s.id}"] .tm`); if (tm) tm.innerHTML = timesHtml(s); }
+  const c = curSeg(); const cid = c ? c.id : null;
+  if (cid !== lastCur) { lastCur = cid; renderListState(); }
+  if (editId) { $('#ed-dur').textContent = edDurText(); drawZoom(); }
 }
 audio.ontimeupdate = tick;
 (function raf() { if (!audio.paused) tick(); requestAnimationFrame(raf); })();
 setInterval(() => { if (!audio.paused) save(); }, 5000);
 
 /* ---------- marking ---------- */
-function sortSegs() { P.segs.sort((a, b) => a.start - b.start); }
+const sortSegs = () => P.segs.sort((a, b) => a.start - b.start);
 function toggleMark() {
-  if (!P) return;
-  const t = now();
+  if (!P) return; const t = now();
   if (!openId) {
     const s = { id: uid(), name: '', start: Math.max(0, t - settings.preroll), end: null };
-    P.segs.push(s); openId = s.id; sortSegs();
-    vibrate(20); toast(`התחלה סומנה ב-${fmt(s.start)}`);
+    P.segs.push(s); openId = s.id; sortSegs(); vibrate(20); toast(`התחלה סומנה ב-${fmt(s.start)}`);
   } else {
     const s = P.segs.find(x => x.id === openId);
-    s.end = Math.max(t, s.start + 1); openId = null;
-    vibrate([20, 60, 20]); toast(`קטע נשמר · ${fmt(s.end - s.start)}`);
-    focusName(s.id);
+    s.end = Math.max(t, s.start + 1); openId = null; vibrate([20, 60, 20]);
+    toast(`קטע ${segIndex(s) + 1} נשמר · ${fmt(s.end - s.start)}`, 'תן שם', () => openEditor(s.id, true));
   }
   save(); renderAll();
 }
 function grab(sec) {
-  if (!P) return;
-  const t = now(); const s = { id: uid(), name: '', start: Math.max(0, t - sec), end: Math.max(t, 1) };
+  if (!P) return; const t = now();
+  const s = { id: uid(), name: '', start: Math.max(0, t - sec), end: Math.max(t, 1) };
   P.segs.push(s); sortSegs(); save(); renderAll(); vibrate([20, 60, 20]);
-  toast(`נתפסו ${sec} השניות האחרונות`); focusName(s.id);
+  toast(`נתפסו ${sec} השניות האחרונות`, 'תן שם', () => openEditor(s.id, true));
 }
-const vibrate = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } };
 $('#mark').onclick = toggleMark;
 $$('[data-grab]').forEach(b => b.onclick = () => grab(+b.dataset.grab));
-function focusName(id) { /* focusing pops the keyboard on phones while listening — only highlight */
-  const el = document.querySelector(`[data-id="${id}"]`); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
 
-/* ---------- segments ---------- */
-function colorOf(i) { return `var(${COLORS[i % COLORS.length]})`; }
-function renderAll() { renderSegs(); renderTimelineSegs(); renderMarkBtn(); renderSpeed(); tick(); }
+/* ---------- rendering ---------- */
+function renderAll() { renderTimelineSegs(); renderChips(); renderList(); renderMarkBtn(); renderSpeed(); tick(); renderExport(); }
 function renderMarkBtn() {
   const open = !!openId; $('#mark').classList.toggle('open', open);
   $('#mark-main').textContent = open ? 'סמן סוף' : 'סמן התחלה';
-  $('#mark-sub').textContent = open ? 'הקטע פתוח — לחץ כשהוא נגמר' :
-    (settings.preroll ? `חוזר אוטומטית ${settings.preroll} שניות אחורה` : 'מהנקודה הנוכחית');
+  $('#mark-sub').textContent = open ? 'הקטע פתוח — לחץ כשהוא נגמר' : (settings.preroll ? `חוזר אוטומטית ${settings.preroll} שניות אחורה` : 'מהנקודה הנוכחית');
 }
 function renderTimelineSegs() {
-  const box = $('#tl-segs'); box.innerHTML = ''; const d = dur() || 1;
-  P.segs.forEach((s, i) => { const e = s.end ?? now(); const el = document.createElement('div');
-    el.className = 'tl-seg' + (s.end == null ? ' open' : '');
-    el.style.left = (s.start / d * 100) + '%'; el.style.width = Math.max(0.4, (e - s.start) / d * 100) + '%';
-    el.style.background = colorOf(i); box.append(el); });
-}
-function renderOpenLive() {
-  const s = P.segs.find(x => x.id === openId); const li = s && document.querySelector(`[data-id="${s.id}"]`);
-  if (li) { li.querySelector('.e-end').textContent = fmt(now()); li.querySelector('.dur').textContent = fmt(now() - s.start); }
-}
-function renderSegs() {
-  const ul = $('#segs'); ul.innerHTML = '';
-  $('#segs-empty').hidden = !!P.segs.length;
-  const closed = P.segs.filter(s => s.end != null).length;
-  $('#export').disabled = !closed;
-  $('#export').textContent = closed ? `שלח ${closed === 1 ? 'את הקטע' : `את כל ${closed} הקטעים`}` : 'שלח את הקטעים';
+  const box = $('#tl-segs'); box.innerHTML = ''; const d = dur() || 1; const W = tl.clientWidth || 300;
   P.segs.forEach((s, i) => {
-    const open = s.end == null;
-    const li = document.createElement('li'); li.className = 'seg' + (open ? ' open' : ''); li.dataset.id = s.id;
-    li.style.setProperty('--c', colorOf(i));
-    li.innerHTML = `
-      <div class="seg-top">
-        <span class="seg-num">${i + 1}</span>
-        <input class="seg-name" placeholder="שם הקטע" enterkeyhint="done">
-        <span class="dur">${fmt((s.end ?? now()) - s.start)}</span>
-        <button class="seg-act a-play" aria-label="השמע קטע">▶</button>
-        <button class="seg-act a-share" aria-label="שלח קטע" ${open ? 'disabled' : ''}>⇪</button>
-        <button class="seg-act a-del" aria-label="מחק">✕</button>
-      </div>
-      <div class="seg-time" dir="ltr">
-        <div class="edge"><button class="s-m">−1</button><b class="e-start">${fmt(s.start)}</b><button class="s-p">+1</button><button class="here s-h">כאן</button></div>
-        <div class="edge"><button class="here e-h">כאן</button><button class="e-m">−1</button><b class="e-end">${open ? fmt(now()) : fmt(s.end)}</b><button class="e-p">+1</button></div>
-      </div>`;
-    const name = li.querySelector('.seg-name'); name.value = s.name;
-    name.oninput = () => { s.name = name.value; save(); };
-    name.onkeydown = e => { if (e.key === 'Enter') name.blur(); };
-    li.querySelector('.a-play').onclick = () => { audio.currentTime = s.start; previewEnd = s.end ?? null; audio.play(); };
-    li.querySelector('.a-share').onclick = () => exportSegs([s]);
-    li.querySelector('.a-del').onclick = () => {
-      const idx = P.segs.indexOf(s); P.segs.splice(idx, 1); if (openId === s.id) openId = null; save(); renderAll();
-      toast('הקטע נמחק', 'בטל', () => { P.segs.splice(idx, 0, s); save(); renderAll(); });
-    };
-    const adj = (k, dv) => { if (k === 'end' && s.end == null) return;
-      s[k] = clamp(s[k] + dv, 0, dur()); if (s.end != null && s.end - s.start < 1) { if (k === 'start') s.start = s.end - 1; else s.end = s.start + 1; }
-      sortSegs(); save(); renderAll(); };
-    li.querySelector('.s-m').onclick = () => adj('start', -1);
-    li.querySelector('.s-p').onclick = () => adj('start', +1);
-    li.querySelector('.e-m').onclick = () => adj('end', -1);
-    li.querySelector('.e-p').onclick = () => adj('end', +1);
-    li.querySelector('.s-h').onclick = () => { s.start = now(); if (s.end != null && s.end <= s.start) s.end = s.start + 1; sortSegs(); save(); renderAll(); };
-    li.querySelector('.e-h').onclick = () => { s.end = Math.max(now(), s.start + 1); if (openId === s.id) openId = null; sortSegs(); save(); renderAll(); };
-    ul.append(li);
+    const left = s.start / d * 100, width = Math.max(0.5, (segEnd(s) - s.start) / d * 100);
+    const el = document.createElement('div'); el.className = 'tl-seg';
+    el.style.cssText = `left:${left}%;width:${width}%;background:${colorOf(i)};border-color:${colorOf(i)}`;
+    box.append(el);
+    const lb = document.createElement('div'); lb.className = 'tl-seg lbl'; lb.style.cssText = `left:${left}%;width:${width}%;--sc:${colorOf(i)}`;
+    const prev = P.segs[i - 1]; const gapPx = prev ? (s.start - prev.start) / d * W : 99;
+    if (gapPx > 16) { const n = document.createElement('i'); n.textContent = i + 1; lb.append(n); }
+    box.append(lb);
   });
 }
+function renderChips() {
+  const box = $('#chips'); box.innerHTML = ''; box.hidden = !P.segs.length;
+  P.segs.forEach((s, i) => {
+    const c = document.createElement('button'); c.className = 'c'; c.dataset.id = s.id; c.style.setProperty('--c', colorOf(i));
+    c.innerHTML = `<b>${i + 1}</b><span></span>`; c.querySelector('span').textContent = s.name || fmt(s.start);
+    c.onclick = () => { seek(s.start); if (audio.paused) audio.play(); };
+    box.append(c);
+  });
+  renderListState();
+}
+const timesHtml = s => `${fmt(s.start)}<br><span style="opacity:.75">${s.end == null ? 'פתוח · ' + fmt(now() - s.start) : fmt(s.end - s.start)}</span>`;
+function renderList() {
+  const ul = $('#segs'); ul.innerHTML = '';
+  $('#segs-empty').hidden = !!P.segs.length;
+  $('#seg-count').textContent = P.segs.length ? `${P.segs.length}` : '';
+  P.segs.forEach((s, i) => {
+    const li = document.createElement('li'); li.className = 'ch' + (s.end == null ? ' open' : ''); li.dataset.id = s.id;
+    li.style.setProperty('--c', colorOf(i));
+    li.innerHTML = `<span class="n">${i + 1}</span><span class="eq">♪</span><span class="nm"></span><span class="tm" dir="ltr"></span><button class="ed" aria-label="כוונן קטע">✎</button>`;
+    const nm = li.querySelector('.nm'); nm.textContent = s.name || 'ללא שם'; nm.classList.toggle('empty', !s.name);
+    li.querySelector('.tm').innerHTML = timesHtml(s);
+    li.onclick = e => { if (e.target.closest('.ed')) return; seek(s.start); previewEnd = null; if (audio.paused) audio.play(); };
+    li.querySelector('.ed').onclick = () => openEditor(s.id);
+    ul.append(li);
+  });
+  renderListState();
+}
+function renderListState() {
+  if (!P) return; const c = curSeg(); const cid = c && c.id;
+  $$('.ch').forEach(li => { li.classList.toggle('cur', li.dataset.id === cid); li.classList.toggle('playing', !audio.paused); });
+  $$('.chips .c').forEach(ch => { const on = ch.dataset.id === cid; ch.classList.toggle('cur', on);
+    if (on && !ch._seen) ch.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); ch._seen = on; });
+}
+function renderExport() {
+  const closed = P.segs.filter(s => s.end != null).length; $('#export').disabled = !closed;
+  $('#export').textContent = closed ? `שלח ${closed === 1 ? 'את הקטע' : `את כל ${closed} הקטעים`}` : 'שלח את הקטעים';
+}
+
+/* ---------- zoom editor ---------- */
+const zoomEl = $('#zoom'); let zwin = [0, 1], zact = null;
+function editSeg() { return P.segs.find(s => s.id === editId); }
+function edDurText() { const s = editSeg(); return s ? 'אורך ' + fmt(segEnd(s) - s.start) : ''; }
+function openEditor(id, focusName) {
+  editId = id; const s = editSeg(); if (!s) return;
+  if (s.end == null) { s.end = Math.max(now(), s.start + 1); if (openId === s.id) openId = null; save(); renderAll(); }
+  const i = segIndex(s); $('#editor').style.setProperty('--c', colorOf(i));
+  $('#ed-num').textContent = i + 1; $('#ed-name').value = s.name;
+  setWindow(); $('#toast').hidden = true; $('#editor').hidden = false; requestAnimationFrame(() => { drawZoom(true); if (focusName) $('#ed-name').focus(); });
+  $('#ed-play').textContent = audio.paused ? '▶' : '❚❚';
+}
+function closeEditor() { if (!editId) return; editId = null; $('#editor').hidden = true; renderAll(); }
+function setWindow() {
+  const s = editSeg(); const len = s.end - s.start; const pad = Math.max(8, len * 0.35);
+  zwin = [Math.max(0, s.start - pad), Math.min(dur(), s.end + pad)]; zact = null;
+}
+async function drawZoom(refetch) {
+  const s = editSeg(); if (!s) return;
+  const cv = $('#zoom-c'); const r = zoomEl.getBoundingClientRect(); if (!r.width) return;
+  const dpr = devicePixelRatio || 1; if (cv.width !== Math.round(r.width * dpr)) { cv.width = r.width * dpr; cv.height = r.height * dpr; zact = null; }
+  const n = Math.floor(r.width / 4);
+  if (!zact || refetch) { const w = zwin.slice(); zact = zact || null; const v = await loudness(w[0], w[1], n);
+    if (w[0] === zwin[0] && w[1] === zwin[1]) zact = v; }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
+  const [a, b] = zwin; const X = t => (t - a) / (b - a) * r.width; const col = colorOf(segIndex(s));
+  const xs = X(s.start), xe = X(s.end);
+  g.fillStyle = col; g.globalAlpha = 0.14; g.fillRect(xs, 0, xe - xs, r.height); g.globalAlpha = 1;
+  const mut = getComputedStyle(document.body).getPropertyValue('--mut').trim();
+  if (zact) for (let k = 0; k < n; k++) { const x = k * 4; const inside = x + 2 >= xs && x + 2 <= xe;
+    const h = 4 + zact[k] * (r.height - 34); g.fillStyle = inside ? col : mut; g.globalAlpha = inside ? 0.9 : 0.35;
+    g.fillRect(x, (r.height - h) / 2, 3, h); }
+  g.globalAlpha = 1;
+  // handles
+  for (const [x, lab] of [[xs, '◀'], [xe, '▶']]) {
+    g.fillStyle = col; g.fillRect(x - 1.5, 0, 3, r.height);
+    g.beginPath(); g.roundRect ? g.roundRect(x - 13, r.height / 2 - 20, 26, 40, 8) : g.rect(x - 13, r.height / 2 - 20, 26, 40); g.fill();
+    g.fillStyle = '#fff'; g.font = '12px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('⋮', x, r.height / 2);
+  }
+  // playhead
+  const t = now(); if (t >= a && t <= b) { g.fillStyle = '#e11d48'; g.fillRect(X(t) - 1, 0, 2, r.height); }
+  // time ticks
+  g.fillStyle = mut; g.font = '11px system-ui'; g.textBaseline = 'bottom'; g.textAlign = 'left'; g.fillText(fmt(a), 4, r.height - 2);
+  g.textAlign = 'right'; g.fillText(fmt(b), r.width - 4, r.height - 2);
+  $('#ed-start').textContent = fmtF(s.start); $('#ed-end').textContent = fmtF(s.end); $('#ed-dur').textContent = edDurText();
+}
+zoomEl.addEventListener('pointerdown', e => {
+  const s = editSeg(); if (!s) return; zoomEl.setPointerCapture(e.pointerId);
+  const r = zoomEl.getBoundingClientRect(); const T = x => zwin[0] + clamp((x - r.left) / r.width, 0, 1) * (zwin[1] - zwin[0]);
+  const X = t => r.left + (t - zwin[0]) / (zwin[1] - zwin[0]) * r.width;
+  const ds = Math.abs(e.clientX - X(s.start)), de = Math.abs(e.clientX - X(s.end));
+  const which = Math.min(ds, de) < 28 ? (ds <= de ? 'start' : 'end') : null;
+  if (!which) { seek(T(e.clientX)); drawZoom(); return; }
+  const mv = ev => { const t = T(ev.clientX);
+    if (which === 'start') s.start = clamp(t, 0, s.end - 0.5); else s.end = clamp(t, s.start + 0.5, dur());
+    drawZoom(); };
+  zoomEl.addEventListener('pointermove', mv);
+  zoomEl.addEventListener('pointerup', () => { zoomEl.removeEventListener('pointermove', mv); sortSegs(); save();
+    // re-centre the window if an edge got close to the border
+    const len = zwin[1] - zwin[0]; if (s.start < zwin[0] + len * 0.05 || s.end > zwin[1] - len * 0.05) setWindow();
+    seek(which === 'start' ? s.start : Math.max(s.start, s.end - 3)); drawZoom(true); }, { once: true });
+});
+$$('[data-n]').forEach(b => b.onclick = () => { const s = editSeg(); const [k, v] = b.dataset.n.split(',');
+  s[k] = k === 'start' ? clamp(s.start + +v, 0, s.end - 0.5) : clamp(s.end + +v, s.start + 0.5, dur());
+  sortSegs(); save(); seek(k === 'start' ? s.start : Math.max(s.start, s.end - 3)); drawZoom(); });
+$$('[data-h]').forEach(b => b.onclick = () => { const s = editSeg(); const t = now();
+  if (b.dataset.h === 'start') s.start = clamp(t, 0, s.end - 0.5); else s.end = clamp(t, s.start + 0.5, dur());
+  sortSegs(); save(); setWindow(); drawZoom(true); });
+$('#ed-play').onclick = () => { const s = editSeg();
+  if (!audio.paused) return audio.pause();
+  const t = now(); seek(t >= s.start && t < s.end - 0.3 ? t : s.start); previewEnd = s.end; audio.play(); };
+$('#ed-name').oninput = e => { const s = editSeg(); s.name = e.target.value; save(); };
+$('#ed-name').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('#ed-close').onclick = closeEditor;
+$('#editor').onclick = e => { if (e.target.id === 'editor') closeEditor(); };
+$('#ed-share').onclick = () => exportSegs([editSeg()]);
+$('#ed-del').onclick = () => { const s = editSeg(); const idx = segIndex(s); P.segs.splice(idx, 1); save(); closeEditor();
+  toast('הקטע נמחק', 'בטל', () => { P.segs.splice(idx, 0, s); save(); renderAll(); }); };
 
 /* ---------- export ---------- */
 const clean = s => s.replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim();
 function fileName(s, i) {
-  const ext = src.ext; const seg = clean(s.name) || `קטע ${i + 1}`;
-  if (settings.naming === 'seg') return `${seg}.${ext}`;
-  return `${clean(P.title) || 'הקלטה'} - ${String(i + 1).padStart(2, '0')} - ${seg}.${ext}`;
+  const seg = clean(s.name) || `קטע ${i + 1}`;
+  if (settings.naming === 'seg') return `${seg}.${src.ext}`;
+  return `${clean(P.title) || 'הקלטה'} - ${String(i + 1).padStart(2, '0')} - ${seg}.${src.ext}`;
 }
-function shareTypes() { return src.kind === 'm4a' ? ['audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac'] : [src.mime]; }
-
+const shareTypes = () => src.kind === 'm4a' ? ['audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac'] : [src.mime];
 async function exportSegs(list) {
-  list = (list || P.segs).filter(s => s.end != null);
-  if (!list.length) return;
+  list = (list || P.segs).filter(s => s && s.end != null); if (!list.length) return;
   busy(true, list.length > 1 ? `גוזר ${list.length} קטעים…` : 'גוזר…');
-  let files = [];
-  try {
-    for (const s of list) {
-      const i = P.segs.indexOf(s); const blob = await src.cut(s.start, s.end);
-      files.push({ blob, name: fileName(s, i) });
-    }
-  } catch (e) { busy(false); toast('הגזירה נכשלה: ' + (e.message || e), null, null, 5000); return; }
+  const files = [];
+  try { for (const s of list) files.push({ blob: await src.cut(s.start, s.end), name: fileName(s, segIndex(s)) }); }
+  catch (e) { busy(false); toast('הגזירה נכשלה: ' + (e.message || e), null, null, 5000); return; }
   busy(false);
-  // share sheet (Drive, WhatsApp, Files…) — pick a MIME the platform accepts
-  if (navigator.canShare) {
-    for (const type of shareTypes()) {
-      const fs = files.map(f => new File([f.blob], f.name, { type }));
-      if (navigator.canShare({ files: fs })) {
-        try { await navigator.share({ files: fs, title: P.title }); toast('נשלח ✓'); }
-        catch (e) { if (e.name !== 'AbortError') downloadAll(files); }
-        return;
-      }
+  if (navigator.canShare) for (const type of shareTypes()) {
+    const fs = files.map(f => new File([f.blob], f.name, { type }));
+    if (navigator.canShare({ files: fs })) {
+      try { await navigator.share({ files: fs, title: P.title }); toast('נשלח ✓'); }
+      catch (e) { if (e.name !== 'AbortError') downloadAll(files); }
+      return;
     }
   }
   downloadAll(files);
@@ -271,21 +397,17 @@ $('#export').onclick = () => exportSegs();
 
 /* ---------- media session: mark from earbuds / lock screen ---------- */
 function setupMediaSession() {
-  if (!('mediaSession' in navigator)) return;
-  const ms = navigator.mediaSession;
+  if (!('mediaSession' in navigator)) return; const ms = navigator.mediaSession;
   ms.metadata = new MediaMetadata({ title: P.title, artist: 'גזיר', artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] });
   const h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { } };
   h('play', () => audio.play()); h('pause', () => audio.pause());
   h('seekbackward', d => seek(now() - ((d && d.seekOffset) || 10)));
   h('seekforward', d => seek(now() + ((d && d.seekOffset) || 10)));
   h('seekto', d => seek(d.seekTime));
-  h('nexttrack', () => toggleMark());
-  h('previoustrack', () => grab(30));
+  h('nexttrack', () => toggleMark()); h('previoustrack', () => grab(30));
 }
-function setMSState() {
-  if (!('mediaSession' in navigator) || !dur()) return;
-  try { navigator.mediaSession.setPositionState({ duration: dur(), playbackRate: audio.playbackRate, position: clamp(now(), 0, dur()) }); } catch (e) { }
-}
+function setMSState() { if (!('mediaSession' in navigator) || !dur()) return;
+  try { navigator.mediaSession.setPositionState({ duration: dur(), playbackRate: audio.playbackRate, position: clamp(now(), 0, dur()) }); } catch (e) { } }
 
 /* ---------- keyboard (iPad / computer) ---------- */
 document.addEventListener('keydown', e => {
@@ -294,6 +416,9 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'm' || e.key === 'M' || e.key === 'צ') toggleMark();
   else if (e.key === 'ArrowLeft') seek(now() - 10);
   else if (e.key === 'ArrowRight') seek(now() + 10);
+  else if (e.key === 'ArrowUp') jumpSeg(-1);
+  else if (e.key === 'ArrowDown') jumpSeg(1);
+  else if (e.key === 'Escape') closeEditor();
 });
 
 /* ---------- settings ---------- */
