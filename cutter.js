@@ -1,4 +1,4 @@
-// גזיר — lossless audio cutter. Reads only the bytes it needs from the File/Blob.
+// סניפ — lossless audio cutter. Reads only the bytes it needs from the File/Blob.
 // Supports MP4/M4A (AAC/ALAC), MP3, WAV. No decoding, no network.
 
 const rd = async (blob, off, len) =>

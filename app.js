@@ -3,12 +3,12 @@ import { openAudio } from './cutter.js';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const audio = $('#audio');
-const COLORS = ['#14b8a6', '#f59e0b', '#6366f1', '#ec4899', '#22c55e', '#0ea5e9', '#ef4444', '#a855f7'];
+const COLORS = ['#2563eb', '#f4512c', '#f59e0b', '#14b8a6', '#a855f7', '#ec4899', '#22c55e', '#0ea5e9'];
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
 
 /* ---------- local storage (IndexedDB, on this device only) ---------- */
 const dbp = new Promise((res, rej) => {
-  const r = indexedDB.open('gzir', 1);
+  const r = indexedDB.open('snip', 1);
   r.onupgradeneeded = () => { r.result.createObjectStore('projects', { keyPath: 'id' }); r.result.createObjectStore('kv'); };
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
 });
@@ -322,7 +322,7 @@ async function drawZoom(refetch) {
     g.fillStyle = '#fff'; g.font = '12px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('⋮', x, r.height / 2);
   }
   // playhead
-  const t = now(); if (t >= a && t <= b) { g.fillStyle = '#e11d48'; g.fillRect(X(t) - 1, 0, 2, r.height); }
+  const t = now(); if (t >= a && t <= b) { g.fillStyle = '#1e2b4d'; g.fillRect(X(t) - 1, 0, 2, r.height); }
   // time ticks
   g.fillStyle = mut; g.font = '11px system-ui'; g.textBaseline = 'bottom'; g.textAlign = 'left'; g.fillText(fmt(a), 4, r.height - 2);
   g.textAlign = 'right'; g.fillText(fmt(b), r.width - 4, r.height - 2);
@@ -398,7 +398,7 @@ $('#export').onclick = () => exportSegs();
 /* ---------- media session: mark from earbuds / lock screen ---------- */
 function setupMediaSession() {
   if (!('mediaSession' in navigator)) return; const ms = navigator.mediaSession;
-  ms.metadata = new MediaMetadata({ title: P.title, artist: 'גזיר', artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] });
+  ms.metadata = new MediaMetadata({ title: P.title, artist: 'סניפ', artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] });
   const h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { } };
   h('play', () => audio.play()); h('pause', () => audio.pause());
   h('seekbackward', d => seek(now() - ((d && d.seekOffset) || 10)));

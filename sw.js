@@ -1,9 +1,9 @@
-// Offline shell. Caches only the app's own files — never audio.
-const V = 'gzir-v3';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'cutter.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+// סניפ — offline shell. Caches only the app's own files — never audio.
+const V = 'snip-v1';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'cutter.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && /^(snip|gzir)-/.test(k)).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 self.addEventListener('fetch', e => {
