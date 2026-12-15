@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="גזיר">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>גזיר</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- HOME -->
+<section id="home" class="view">
+  <header class="home-head">
+    <div class="logo" aria-hidden="true"><img src="icon-192.png" alt=""></div>
+    <h1>גזיר</h1>
+    <p class="tag">מאזינים, מסמנים, גוזרים. הכול נשאר במכשיר.</p>
+  </header>
+  <label class="big-btn" for="filepick">
+    <span>פתח הקלטה</span>
+    <small>M4A · MP3 · WAV</small>
+  </label>
+  <input id="filepick" type="file" accept="audio/*,.m4a,.mp3,.wav,.mp4" hidden>
+  <div id="recent-wrap" hidden>
+    <h2>הקלטות קודמות</h2>
+    <p class="hint">הסימונים נשמרו. בחר שוב את אותו קובץ כדי להמשיך מאיפה שעצרת.</p>
+    <ul id="recent"></ul>
+  </div>
+  <p class="privacy">🔒 ההקלטות לא עולות לשום מקום. הקבצים נקראים ונגזרים בתוך המכשיר, והסימונים נשמרים רק בו.</p>
+</section>
+
+<!-- PLAYER -->
+<section id="player" class="view" hidden>
+  <div class="topbar">
+    <button id="back" class="icon-btn" aria-label="חזרה">→</button>
+    <input id="title" class="title-input" aria-label="שם ההקלטה" placeholder="שם ההקלטה">
+    <button id="settings-btn" class="icon-btn" aria-label="הגדרות">⚙</button>
+  </div>
+
+  <div class="timeline-wrap">
+    <div id="timeline" class="timeline" dir="ltr">
+      <div id="tl-segs"></div>
+      <div id="tl-fill" class="tl-fill"></div>
+      <div id="tl-head" class="tl-head"></div>
+    </div>
+    <div class="times" dir="ltr"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
+  </div>
+
+  <div class="transport" dir="ltr">
+    <button class="tr-btn" data-skip="-30">−30</button>
+    <button class="tr-btn" data-skip="-10">−10</button>
+    <button id="play" class="play-btn" aria-label="נגן">▶</button>
+    <button class="tr-btn" data-skip="10">+10</button>
+    <button class="tr-btn" data-skip="30">+30</button>
+  </div>
+  <div class="speed-row"><button id="speed" class="chip">מהירות 1×</button></div>
+
+  <div class="mark-zone">
+    <button id="mark" class="mark-btn">
+      <span id="mark-main">סמן התחלה</span>
+      <small id="mark-sub">חוזר אוטומטית 3 שניות אחורה</small>
+    </button>
+    <div class="grab-row">
+      <button class="grab-btn" data-grab="30">תפוס 30 שנ׳ אחרונות</button>
+      <button class="grab-btn" data-grab="60">תפוס דקה אחרונה</button>
+    </div>
+  </div>
+
+  <ul id="segs" class="segs"></ul>
+  <p id="segs-empty" class="hint center">עוד אין קטעים. לחץ "סמן התחלה" כששומעים משהו חשוב, ושוב בסופו.</p>
+
+  <div class="export-bar">
+    <button id="export" class="export-btn" disabled>שלח את כל הקטעים</button>
+  </div>
+</section>
+
+<!-- SETTINGS SHEET -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <h3>הגדרות</h3>
+    <label class="row">כמה לחזור אחורה בסימון התחלה
+      <select id="preroll"><option value="0">בלי</option><option value="2">2 שנ׳</option><option value="3">3 שנ׳</option><option value="5">5 שנ׳</option><option value="10">10 שנ׳</option></select>
+    </label>
+    <label class="row">מה כוללים בשם כל קובץ
+      <select id="naming"><option value="full">שם ההקלטה + מספר + שם הקטע</option><option value="seg">שם הקטע בלבד</option></select>
+    </label>
+    <div class="help">
+      <h4>סימון מהאוזניות</h4>
+      <p>כפתור "הבא" באוזניות (בדרך כלל לחיצה כפולה) מסמן התחלה וסוף. כפתור "הקודם" (לחיצה משולשת) תופס את 30 השניות האחרונות.</p>
+      <h4>במקלדת (אייפד)</h4>
+      <p>רווח: נגן/עצור · M: סמן · חצים: 10 שניות</p>
+      <h4>שליחה לגוגל דרייב</h4>
+      <p>"שלח את כל הקטעים" פותח את תפריט השיתוף. בוחרים "Drive", בוחרים תיקייה ושומרים.</p>
+    </div>
+    <button id="sheet-close" class="export-btn">סגור</button>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text">רגע…</p></div>
+
+<audio id="audio" preload="metadata"></audio>
+<script type="module" src="app.js"></script>
+</body>
+</html>
