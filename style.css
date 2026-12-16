@@ -145,3 +145,17 @@ h2{font-size:18px;margin:32px 0 4px}
 .ed-actions{display:flex;gap:8px}
 .soft-btn{flex:1;padding:13px;border-radius:12px;background:var(--bg2);font-weight:600}
 .soft-btn.danger{color:var(--rec);flex:0 0 30%}
+
+/* phone recordings (Android app) */
+#native-wrap{margin-top:26px}
+#native-list{list-style:none;padding:0;margin:0}
+#native-list li{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--bg);cursor:pointer}
+#native-list li:active{background:var(--acc-soft)}
+#native-list .nt{flex:1;min-width:0}
+#native-list .nt b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+#native-list .nt span{font-size:13px;color:var(--mut)}
+#native-list .badge{font-size:12px;background:var(--mark);color:#fff;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.link-btn{color:var(--acc2);font-size:15px;padding:6px 2px}
+body.native .big-btn{padding:14px;font-size:17px;background:var(--bg2);color:var(--fg);box-shadow:none;border:1px solid var(--line)}
+body.native .big-btn small{display:none}
+body.native #home .big-btn{margin-top:14px}

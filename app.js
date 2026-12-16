@@ -5,6 +5,8 @@ const $$ = s => [...document.querySelectorAll(s)];
 const audio = $('#audio');
 const COLORS = ['#2563eb', '#f4512c', '#f59e0b', '#14b8a6', '#a855f7', '#ec4899', '#22c55e', '#0ea5e9'];
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
+const NATIVE = !!(window.androidBridge || (window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android'));
+let N = null; // native bridge (Android app only)
 
 /* ---------- local storage (IndexedDB, on this device only) ---------- */
 const dbp = new Promise((res, rej) => {
@@ -86,6 +88,7 @@ async function loudness(t0, t1, n, onPart) {
 
 /* ---------- home ---------- */
 async function renderRecent() {
+  if (NATIVE) { $('#recent-wrap').hidden = true; return; } // the phone list shows saved marks instead
   const all = (await dbAll()).sort((a, b) => b.updated - a.updated);
   $('#recent-wrap').hidden = !all.length;
   const ul = $('#recent'); ul.innerHTML = '';
@@ -102,6 +105,31 @@ async function renderRecent() {
     ul.append(li);
   }
 }
+/* ---------- phone recordings (Android app) ---------- */
+let showAll = false;
+async function renderNative() {
+  if (!N) return;
+  const ul = $('#native-list'), msg = $('#native-msg');
+  let items;
+  try { items = await N.list(showAll); }
+  catch (e) { ul.innerHTML = ''; msg.textContent = 'כדי להציג את ההקלטות צריך לאשר גישה לקבצי שמע. אפשר לאשר בהגדרות הטלפון ← אפליקציות ← סניפ ← הרשאות.'; return; }
+  const saved = new Map((await dbAll()).map(p => [p.id, p]));
+  ul.innerHTML = ''; msg.textContent = items.length ? '' : (showAll ? 'לא נמצאו קבצי שמע.' : 'לא נמצאו הקלטות בתיקיית Recordings.');
+  $('#native-all').textContent = showAll ? 'הצג רק הקלטות' : 'הצג את כל קבצי השמע בטלפון';
+  for (const it of items) {
+    const li = document.createElement('li'); const p = saved.get(it.name + '|' + it.size);
+    li.innerHTML = '<div class="nt"><b></b><span></span></div>';
+    li.querySelector('b').textContent = it.name.replace(/\.[^.]+$/, '');
+    li.querySelector('span').textContent = `${new Date(it.date).toLocaleDateString('he-IL')} · ${new Date(it.date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })} · ${fmt(it.duration)}`;
+    if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${p.segs.length} קטעים`; li.append(b); }
+    li.onclick = async () => { busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה'); } };
+    ul.append(li);
+  }
+}
+$('#native-refresh').onclick = () => renderNative();
+$('#native-all').onclick = () => { showAll = !showAll; renderNative(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && N && !$('#home').hidden) renderNative(); });
+
 $('#filepick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
 async function loadFile(f) {
@@ -124,7 +152,7 @@ async function loadFile(f) {
   setupMediaSession(); renderAll();
   if (P.segs.length) toast(`ממשיכים מ-${fmt(P.pos)} · ${P.segs.length} קטעים שמורים`);
 }
-$('#back').onclick = () => { audio.pause(); save(); closeEditor(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); };
+$('#back').onclick = () => { audio.pause(); save(); closeEditor(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); renderNative(); };
 $('#title').oninput = e => { P.title = e.target.value; save(); };
 
 /* ---------- transport ---------- */
@@ -376,6 +404,7 @@ async function exportSegs(list) {
   try { for (const s of list) files.push({ blob: await src.cut(s.start, s.end), name: fileName(s, segIndex(s)) }); }
   catch (e) { busy(false); toast('הגזירה נכשלה: ' + (e.message || e), null, null, 5000); return; }
   busy(false);
+  if (N) { try { await N.share(files, src.kind === 'm4a' ? 'audio/mp4' : src.mime, P.title); } catch (e) { toast('השליחה נכשלה'); } return; }
   if (navigator.canShare) for (const type of shareTypes()) {
     const fs = files.map(f => new File([f.blob], f.name, { type }));
     if (navigator.canShare({ files: fs })) {
@@ -434,7 +463,16 @@ window.addEventListener('pagehide', () => { if (P) { P.pos = now(); P.updated = 
   try { settings = Object.assign(settings, (await kvGet('settings')) || {}); } catch (e) { }
   renderRecent();
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js');
+  if (NATIVE) {
+    document.body.classList.add('native'); $('#native-wrap').hidden = false;
+    $('.big-btn span').textContent = 'פתח קובץ אחר…';
+    try {
+      N = await import('./native.js');
+      N.onShared(f => { closeEditor(); if (P) { audio.pause(); save(); } loadFile(f); });
+      const f = await N.pending(); if (f) loadFile(f);
+      renderNative();
+    } catch (e) { toast('שגיאה בחיבור לטלפון: ' + (e.message || e), null, null, 6000); }
+  } else if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js');
   // opened from the share menu of another app
   if (location.search.includes('shared=1')) {
     history.replaceState(null, '', location.pathname);

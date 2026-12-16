@@ -1,0 +1,13 @@
+{
+  "name": "snip-android",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "sync-web": "rm -rf www && mkdir www && cp ../index.html ../style.css ../app.js ../cutter.js ../native.js ../manifest.webmanifest ../icon-*.png www/ && cp node_modules/@capacitor/core/dist/index.js www/capacitor-core.js && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11"
+  }
+}

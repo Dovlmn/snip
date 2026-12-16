@@ -1,0 +1,23 @@
+// סניפ — bridge to the Android app (loaded only inside the installed APK).
+// Recordings are read from the phone and copied into the app's private cache; nothing leaves the device.
+import { Capacitor, registerPlugin } from './capacitor-core.js';
+
+const R = registerPlugin('Recordings');
+
+async function toFile(r) {
+  const blob = await (await fetch(Capacitor.convertFileSrc(r.path))).blob();
+  return new File([blob], r.name, { type: blob.type || 'audio/mp4', lastModified: Date.now() });
+}
+export async function list(all) { return (await R.list({ all: !!all })).items || []; }
+export async function open(item) { return toFile(await R.open({ id: item.id, name: item.name })); }
+export async function pending() { const r = await R.takePending(); return r && r.path ? toFile(r) : null; }
+export function onShared(cb) { R.addListener('shared', async r => cb(await toFile(r))); }
+
+const b64 = blob => new Promise((res, rej) => { const fr = new FileReader();
+  fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+export async function share(files, mime, title) {
+  const paths = [];
+  for (let i = 0; i < files.length; i++)
+    paths.push((await R.putClip({ name: files[i].name, data: await b64(files[i].blob), first: i === 0 })).path);
+  await R.shareClips({ paths, mime, title });
+}
