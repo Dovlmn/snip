@@ -405,7 +405,8 @@ async function exportSegs(list) {
   catch (e) { busy(false); toast('הגזירה נכשלה: ' + (e.message || e), null, null, 5000); return; }
   busy(false);
   if (N) { try { await N.share(files, src.kind === 'm4a' ? 'audio/mp4' : src.mime, P.title); } catch (e) { toast('השליחה נכשלה'); } return; }
-  if (navigator.canShare) for (const type of shareTypes()) {
+  const mobile = matchMedia('(pointer: coarse)').matches; // on a computer, save to Downloads instead of the share dialog
+  if (mobile && navigator.canShare) for (const type of shareTypes()) {
     const fs = files.map(f => new File([f.blob], f.name, { type }));
     if (navigator.canShare({ files: fs })) {
       try { await navigator.share({ files: fs, title: P.title }); toast('נשלח ✓'); }
