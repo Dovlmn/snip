@@ -5,7 +5,9 @@ import { Capacitor, registerPlugin } from './capacitor-core.js';
 const R = registerPlugin('Recordings');
 
 async function toFile(r) {
-  const blob = await (await fetch(Capacitor.convertFileSrc(r.path))).blob();
+  const res = await fetch(Capacitor.convertFileSrc(r.path));
+  if (!res.ok) throw new Error('קריאת הקובץ נכשלה (' + res.status + ')');
+  const blob = await res.blob();
   return new File([blob], r.name, { type: blob.type || 'audio/mp4', lastModified: Date.now() });
 }
 export async function list(all) { return (await R.list({ all: !!all })).items || []; }

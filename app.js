@@ -122,7 +122,7 @@ async function renderNative() {
     li.querySelector('b').textContent = it.name.replace(/\.[^.]+$/, '');
     li.querySelector('span').textContent = `${new Date(it.date).toLocaleDateString('he-IL')} · ${new Date(it.date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })} · ${fmt(it.duration)}`;
     if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${p.segs.length} קטעים`; li.append(b); }
-    li.onclick = async () => { busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה'); } };
+    li.onclick = async () => { busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה: ' + (e && (e.message || e.errorMessage || e)), null, null, 9000); } };
     ul.append(li);
   }
 }
