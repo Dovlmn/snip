@@ -459,6 +459,7 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- settings ---------- */
+fetch('version.json', { cache: 'no-store' }).then(r => r.json()).then(v => { $('#ver').textContent = 'גרסת ממשק ' + v.v; }).catch(() => { });
 $('#settings-btn').onclick = () => { $('#preroll').value = settings.preroll; $('#naming').value = settings.naming; $('#sheet').hidden = false; };
 $('#sheet-close').onclick = () => $('#sheet').hidden = true;
 $('#sheet').onclick = e => { if (e.target.id === 'sheet') $('#sheet').hidden = true; };
