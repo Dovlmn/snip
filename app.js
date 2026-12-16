@@ -250,6 +250,12 @@ function grab(sec) {
   toast(`נתפסו ${sec} השניות האחרונות`, 'תן שם', () => openEditor(s.id, true));
 }
 $('#mark').onclick = toggleMark;
+function cancelMark() { // changed my mind: drop the open segment
+  const s = P && P.segs.find(x => x.id === openId); if (!s) return;
+  const idx = P.segs.indexOf(s); P.segs.splice(idx, 1); openId = null; save(); renderAll();
+  toast('הסימון בוטל', 'החזר', () => { P.segs.splice(idx, 0, s); openId = s.id; save(); renderAll(); });
+}
+$('#cancel-mark').onclick = cancelMark;
 $$('[data-grab]').forEach(b => b.onclick = () => grab(+b.dataset.grab));
 
 /* ---------- rendering ---------- */
@@ -257,6 +263,7 @@ function renderAll() { renderTimelineSegs(); renderChips(); renderList(); render
 function renderMarkBtn() {
   const open = !!openId; $('#mark').classList.toggle('open', open);
   $('#mark-main').textContent = open ? 'סמן סוף' : 'סמן התחלה';
+  $('#cancel-mark').hidden = !open; document.querySelector('.grab-row').hidden = open;
   $('#mark-sub').textContent = open ? 'הקטע פתוח — לחץ כשהוא נגמר' : (settings.preroll ? `חוזר אוטומטית ${settings.preroll} שניות אחורה` : 'מהנקודה הנוכחית');
 }
 function renderTimelineSegs() {
@@ -448,7 +455,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') seek(now() + 10);
   else if (e.key === 'ArrowUp') jumpSeg(-1);
   else if (e.key === 'ArrowDown') jumpSeg(1);
-  else if (e.key === 'Escape') closeEditor();
+  else if (e.key === 'Escape') { if (editId) closeEditor(); else cancelMark(); }
 });
 
 /* ---------- settings ---------- */

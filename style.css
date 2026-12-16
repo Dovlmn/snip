@@ -159,3 +159,4 @@ h2{font-size:18px;margin:32px 0 4px}
 body.native .big-btn{padding:14px;font-size:17px;background:var(--bg2);color:var(--fg);box-shadow:none;border:1px solid var(--line)}
 body.native .big-btn small{display:none}
 body.native #home .big-btn{margin-top:14px}
+.cancel-mark{display:block;width:100%;margin-top:8px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);font-size:15px;color:var(--fg)}
