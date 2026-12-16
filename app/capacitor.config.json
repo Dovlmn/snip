@@ -1,6 +1,0 @@
-{
-  "appId": "com.dovlmn.snip",
-  "appName": "סניפ",
-  "webDir": "www",
-  "android": { "allowMixedContent": false }
-}
