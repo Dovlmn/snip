@@ -434,5 +434,15 @@ window.addEventListener('pagehide', () => { if (P) { P.pos = now(); P.updated = 
   try { settings = Object.assign(settings, (await kvGet('settings')) || {}); } catch (e) { }
   renderRecent();
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js');
+  // opened from the share menu of another app
+  if (location.search.includes('shared=1')) {
+    history.replaceState(null, '', location.pathname);
+    try {
+      const c = await caches.open('snipshare'); const r = await c.match('shared-file');
+      if (r) { const blob = await r.blob(); await c.delete('shared-file'); await caches.delete('snipshare');
+        const name = decodeURIComponent(r.headers.get('x-name') || 'הקלטה.m4a');
+        loadFile(new File([blob], name, { type: blob.type, lastModified: Date.now() })); }
+    } catch (e) { toast('לא הצלחתי לפתוח את הקובץ ששותף'); }
+  }
 })();
