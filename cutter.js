@@ -155,6 +155,7 @@ async function openMp4(blob) {
   return {
     kind: 'm4a', ext: 'm4a', mime: 'audio/mp4', duration, activity: frameActivity(secs, sizes),
     async cut(t0, t1) { return cutMp4(blob, { timescale, sizes, starts, offsets, stsd, n, shift }, t0, t1); },
+    _join: { blob, timescale, sizes, starts, offsets, stsd, n, shift },
   };
 }
 
@@ -236,7 +237,7 @@ async function openWav(blob) {
   if (!fmt || !dataOff) throw new Error('קובץ WAV פגום');
   const f = new DataView(fmt.buffer); const byteRate = f.getUint32(8, true), align = f.getUint16(12, true), bits = f.getUint16(14, true);
   return {
-    kind: 'wav', ext: 'wav', mime: 'audio/wav', duration: dataLen / byteRate,
+    kind: 'wav', ext: 'wav', mime: 'audio/wav', duration: dataLen / byteRate, _join: { blob, fmt, dataOff, dataLen },
     async activity(t0, t1, m) { // sample a small window per bucket
       const out = new Float32Array(m); if (bits !== 16) return out.fill(0.5);
       for (let k = 0; k < m; k++) {
@@ -297,11 +298,79 @@ async function openMp3(blob) {
   offs.push(pos); times.push(t);
   const fsz = new Float64Array(offs.length - 1); for (let i = 0; i < fsz.length; i++) fsz[i] = offs[i + 1] - offs[i];
   return {
-    kind: 'mp3', ext: 'mp3', mime: 'audio/mpeg', duration: t, activity: frameActivity(Float64Array.from(times.slice(0, -1)), fsz),
+    kind: 'mp3', ext: 'mp3', mime: 'audio/mpeg', duration: t, _join: { blob, start: offs[0], end: offs[offs.length - 1] }, activity: frameActivity(Float64Array.from(times.slice(0, -1)), fsz),
     async cut(t0, t1) {
       let a = 0; while (a < times.length - 2 && times[a + 1] <= t0) a++;
       let b = a; while (b < times.length - 2 && times[b + 1] < t1) b++;
       return new Blob([blob.slice(offs[a], offs[b + 1])], { type: 'audio/mpeg' });
     },
   };
+}
+
+/* ---------------- joining recordings that continue each other ----------------
+   Builds one file from several, losslessly. The new file only references the original bytes,
+   so even long recordings are joined without copying them in memory. */
+export async function joinAudio(blobs) {
+  const parts = []; for (const b of blobs) parts.push(await openAudio(b));
+  const kind = parts[0].kind;
+  if (parts.some(p => p.kind !== kind)) throw new Error('אפשר לחבר רק הקלטות מאותו סוג (למשל כולן M4A).');
+  if (kind === 'wav') {
+    const fmt = parts[0]._join.fmt;
+    if (parts.some(p => p._join.fmt.length !== fmt.length || p._join.fmt.some((v, i) => v !== fmt[i])))
+      throw new Error('ההקלטות הוקלטו בהגדרות שונות ואי אפשר לחבר אותן.');
+    const len = parts.reduce((a, p) => a + p._join.dataLen, 0);
+    const hdr = new Uint8Array(20 + fmt.length + 8); const dv = new DataView(hdr.buffer);
+    hdr.set(str('RIFF'), 0); dv.setUint32(4, hdr.length - 8 + len, true); hdr.set(str('WAVE'), 8);
+    hdr.set(str('fmt '), 12); dv.setUint32(16, fmt.length, true); hdr.set(fmt, 20);
+    hdr.set(str('data'), 20 + fmt.length); dv.setUint32(24 + fmt.length, len, true);
+    return new Blob([hdr, ...parts.map(p => p._join.blob.slice(p._join.dataOff, p._join.dataOff + p._join.dataLen))], { type: 'audio/wav' });
+  }
+  if (kind === 'mp3') return new Blob(parts.map(p => p._join.blob.slice(p._join.start, p._join.end)), { type: 'audio/mpeg' });
+  // MP4 / M4A
+  const J = parts.map(p => p._join); const ts = J[0].timescale, stsd = J[0].stsd;
+  // same codec, channels and sample rate (bitrate statistics inside stsd may differ — that's fine)
+  const key = d => { const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    return [fourcc(v, 20), v.getUint16(40), v.getUint32(48)].join('/'); };
+  if (J.some(j => j.timescale !== ts || key(j.stsd) !== key(stsd)))
+    throw new Error('ההקלטות הוקלטו בהגדרות שונות ואי אפשר לחבר אותן.');
+  const sizes = [], durs = [], chunks = []; // chunk: {blob, off, len, count}
+  J.forEach((j, f) => {
+    // later files start with encoder priming; drop those first frames so the join is seamless
+    let a = 0; if (f > 0 && j.shift) while (a < j.n - 1 && j.starts[a + 1] <= j.shift) a++;
+    for (let i = a; i < j.n; ) {
+      let e = i, end = j.offsets[i] + j.sizes[i];
+      while (e + 1 < j.n && j.offsets[e + 1] === end) { e++; end += j.sizes[e]; }
+      chunks.push({ blob: j.blob, off: j.offsets[i], len: end - j.offsets[i], count: e - i + 1 });
+      for (let k = i; k <= e; k++) { sizes.push(j.sizes[k]); durs.push(j.starts[k + 1] - j.starts[k]); }
+      i = e + 1;
+    }
+  });
+  const cnt = sizes.length, mediaDur = durs.reduce((x, y) => x + y, 0), skip = J[0].shift || 0, shownDur = mediaDur - skip;
+  const runs = []; for (const d of durs) { const r = runs[runs.length - 1]; if (r && r[1] === d) r[0]++; else runs.push([1, d]); }
+  const stts = boxOf('stts', bytes([32, 0], [32, runs.length]), ...runs.map(([c, d]) => bytes([32, c], [32, d])));
+  const sc = []; chunks.forEach((c, i) => { if (!sc.length || sc[sc.length - 1][1] !== c.count) sc.push([i + 1, c.count]); });
+  const stsc = boxOf('stsc', bytes([32, 0], [32, sc.length]), ...sc.map(([f, c]) => bytes([32, f], [32, c], [32, 1])));
+  const stszT = new Uint8Array(cnt * 4); { const dv = new DataView(stszT.buffer); sizes.forEach((v, i) => dv.setUint32(i * 4, v)); }
+  const stsz = boxOf('stsz', bytes([32, 0], [32, 0], [32, cnt]), stszT);
+  const build = base => {
+    let o = base; const offs = chunks.map(c => { const x = o; o += c.len; return x; });
+    const stco = boxOf('stco', bytes([32, 0], [32, offs.length]), ...offs.map(x => bytes([32, x])));
+    const stbl = boxOf('stbl', stsd, stts, stsc, stsz, stco);
+    const dinf = boxOf('dinf', boxOf('dref', bytes([32, 0], [32, 1]), boxOf('url ', bytes([32, 1]))));
+    const minf = boxOf('minf', boxOf('smhd', bytes([32, 0], [16, 0], [16, 0])), dinf, stbl);
+    const hdlr = boxOf('hdlr', bytes([32, 0], [32, 0]), str('soun'), new Uint8Array(12), str('SoundHandler\0'));
+    const mdhd = boxOf('mdhd', bytes([32, 0], [32, 0], [32, 0], [32, ts], [32, mediaDur], [16, 0x55c4], [16, 0]));
+    const mdia = boxOf('mdia', mdhd, hdlr, minf);
+    const edts = boxOf('edts', boxOf('elst', bytes([32, 0], [32, 1], [32, shownDur], [32, skip], [16, 1], [16, 0])));
+    const tkhd = boxOf('tkhd', bytes([32, 7], [32, 0], [32, 0], [32, 1], [32, 0], [32, shownDur], [32, 0], [32, 0],
+      [16, 0], [16, 0], [16, 0x0100], [16, 0]), MATRIX, bytes([32, 0], [32, 0]));
+    const trak = boxOf('trak', tkhd, edts, mdia);
+    const mvhd = boxOf('mvhd', bytes([32, 0], [32, 0], [32, 0], [32, ts], [32, shownDur], [32, 0x10000], [16, 0x0100], [16, 0],
+      [32, 0], [32, 0]), MATRIX, new Uint8Array(24), bytes([32, 2]));
+    return boxOf('moov', mvhd, trak);
+  };
+  const ftyp = boxOf('ftyp', str('M4A '), bytes([32, 0]), str('M4A '), str('mp42'), str('isom'));
+  const dataLen = chunks.reduce((a, c) => a + c.len, 0);
+  let moov = build(0); moov = build(ftyp.length + moov.length + 8);
+  return new Blob([ftyp, moov, bytes([32, dataLen + 8]), str('mdat'), ...chunks.map(c => c.blob.slice(c.off, c.off + c.len))], { type: 'audio/mp4' });
 }

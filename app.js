@@ -1,4 +1,4 @@
-import { openAudio } from './cutter.js';
+import { openAudio, joinAudio } from './cutter.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -105,7 +105,47 @@ async function renderRecent() {
     ul.append(li);
   }
 }
+/* ---------- joining recordings that continue each other ---------- */
+const baseName = n => n.replace(/\.[^.]+$/, '');
+async function joinAndOpen(files) {
+  busy(true, `מחבר ${files.length} הקלטות…`);
+  try {
+    const blob = await joinAudio(files);
+    const ext = (files[0].name.match(/\.[^.]+$/) || ['.m4a'])[0];
+    const name = files.length === 2 ? `${baseName(files[0].name)} + ${baseName(files[1].name)}${ext}`
+      : `${baseName(files[0].name)} + ${files.length - 1} המשכים${ext}`;
+    busy(false);
+    await loadFile(new File([blob], name, { type: blob.type, lastModified: Date.now() }));
+    toast(`חוברו ${files.length} הקלטות לפי הסדר`);
+  } catch (e) { busy(false); toast(e.message || 'החיבור נכשל', null, null, 7000); }
+}
+$('#join-web').onclick = () => $('#joinpick').click();
+$('#joinpick').addEventListener('change', e => {
+  const fs = [...e.target.files].sort((x, y) => (x.lastModified - y.lastModified) || x.name.localeCompare(y.name)); e.target.value = '';
+  if (fs.length < 2) return toast('בחר לפחות שתי הקלטות');
+  joinAndOpen(fs);
+});
+
 /* ---------- phone recordings (Android app) ---------- */
+let joinMode = false; const picked = new Map(); let nativeItems = [];
+function renderJoinState() {
+  $('#join-bar').hidden = !joinMode; $('#join-hint').hidden = !joinMode;
+  $('#native-join').textContent = joinMode ? 'ביטול חיבור' : 'חבר הקלטות';
+  const order = [...picked.values()].sort((x, y) => x.date - y.date);
+  $$('#native-list li').forEach(li => { const it = picked.get(li.dataset.id); li.classList.toggle('picked', !!it);
+    const s = li.querySelector('.sel'); if (s) s.textContent = it ? order.indexOf(it) + 1 : ''; });
+  $('#join-go').disabled = order.length < 2;
+  $('#join-go').textContent = order.length < 2 ? 'בחר לפחות 2' : `חבר ${order.length} הקלטות ופתח`;
+}
+function setJoinMode(on) { joinMode = on; picked.clear(); renderNative(); }
+$('#native-join').onclick = () => setJoinMode(!joinMode);
+$('#join-cancel').onclick = () => setJoinMode(false);
+$('#join-go').onclick = async () => {
+  const order = [...picked.values()].sort((x, y) => x.date - y.date); if (order.length < 2) return;
+  busy(true, 'פותח את ההקלטות…');
+  try { const fs = []; for (const it of order) fs.push(await N.open(it)); busy(false); joinMode = false; picked.clear(); renderJoinState(); await joinAndOpen(fs); }
+  catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטות: ' + (e && (e.message || e)), null, null, 7000); }
+};
 let showAll = false;
 async function renderNative() {
   if (!N) return;
@@ -122,9 +162,14 @@ async function renderNative() {
     li.querySelector('b').textContent = it.name.replace(/\.[^.]+$/, '');
     li.querySelector('span').textContent = `${new Date(it.date).toLocaleDateString('he-IL')} · ${new Date(it.date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })} · ${fmt(it.duration)}`;
     if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${p.segs.length} קטעים`; li.append(b); }
-    li.onclick = async () => { busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה: ' + (e && (e.message || e.errorMessage || e)), null, null, 9000); } };
+    li.dataset.id = String(it.id);
+    if (joinMode) li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>');
+    li.onclick = async () => {
+      if (joinMode) { const k = String(it.id); if (picked.has(k)) picked.delete(k); else picked.set(k, it); renderJoinState(); return; }
+      busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה: ' + (e && (e.message || e.errorMessage || e)), null, null, 9000); } };
     ul.append(li);
   }
+  renderJoinState();
 }
 $('#native-refresh').onclick = () => renderNative();
 $('#native-all').onclick = () => { showAll = !showAll; renderNative(); };
@@ -133,6 +178,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && N 
 $('#filepick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
 async function loadFile(f) {
+  joinMode = false; picked.clear(); $('#join-bar').hidden = true;
   busy(true, 'פותח את ההקלטה…');
   try { src = await openAudio(f); }
   catch (err) { busy(false); toast(err.message || 'לא הצלחתי לפתוח את הקובץ', null, null, 5000); return; }

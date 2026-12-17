@@ -31,11 +31,15 @@
     <small>M4A · MP3 · WAV</small>
   </label>
   <div id="native-wrap" hidden>
-    <div class="list-head"><h2>ההקלטות בטלפון</h2><button id="native-refresh" class="link-btn">רענן</button></div>
+    <div class="list-head"><h2>ההקלטות בטלפון</h2><span><button id="native-join" class="link-btn">חבר הקלטות</button> · <button id="native-refresh" class="link-btn">רענן</button></span></div>
+    <p id="join-hint" class="hint" hidden>בחר את ההקלטות שהן המשך זו של זו. הן יחוברו לפי סדר השעה שבה הוקלטו.</p>
     <ul id="native-list"></ul>
     <p id="native-msg" class="hint"></p>
     <button id="native-all" class="link-btn">הצג את כל קבצי השמע בטלפון</button>
   </div>
+  <button id="join-web" class="link-btn join-web">חבר כמה הקלטות שהן המשך זו של זו…</button>
+  <input id="joinpick" type="file" multiple accept=".m4a,.mp3,.wav,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav" hidden>
+  <div id="join-bar" class="export-bar" hidden><div class="join-actions"><button id="join-cancel" class="soft-btn">ביטול</button><button id="join-go" class="export-btn" disabled>בחר לפחות 2</button></div></div>
   <input id="filepick" type="file" accept=".m4a,.mp3,.wav,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav" hidden>
   <div id="recent-wrap" hidden>
     <h2>הקלטות קודמות</h2>

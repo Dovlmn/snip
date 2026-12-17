@@ -160,3 +160,13 @@ body.native .big-btn{padding:14px;font-size:17px;background:var(--bg2);color:var
 body.native .big-btn small{display:none}
 body.native #home .big-btn{margin-top:14px}
 .cancel-mark{display:block;width:100%;margin-top:8px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);font-size:15px;color:var(--fg)}
+
+/* joining recordings */
+.join-web{display:block;margin:12px auto 0}
+body.native .join-web{display:none}
+.join-actions{display:flex;gap:8px;max-width:688px;margin:0 auto}
+.join-actions .soft-btn{flex:0 0 30%}
+.join-actions .export-btn{flex:1}
+#native-list li .sel{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);flex:none;display:grid;place-items:center;font-weight:700;font-size:14px;color:#fff}
+#native-list li.picked{border-color:var(--acc2);background:var(--acc-soft)}
+#native-list li.picked .sel{background:var(--acc2);border-color:var(--acc2)}
