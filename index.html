@@ -6,51 +6,106 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#1e2b4d">
+<meta name="theme-color" content="#F7F1E7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="סניפ">
+<meta name="apple-mobile-web-app-title" content="רגע אחד">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>סניפ</title>
+<title>רגע אחד</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- HOME -->
+<!-- HOME: the library -->
 <section id="home" class="view">
-  <header class="home-head">
+  <header class="brand">
     <div class="logo" aria-hidden="true"><img src="icon-192.png" alt=""></div>
-    <h1>סניפ</h1>
-    <p class="tag">מאזינים, מסמנים, גוזרים. הכול נשאר במכשיר.</p>
+    <div class="brand-text">
+      <h1>רגע אחד</h1>
+      <p class="tag">הרגעים החשובים מהפגישה, בכף היד.</p>
+    </div>
   </header>
-  <label class="big-btn" for="filepick">
-    <span>פתח הקלטה</span>
-    <small>M4A · MP3 · WAV</small>
-  </label>
-  <div id="native-wrap" hidden>
-    <div class="list-head"><h2>ההקלטות בטלפון</h2><span><button id="native-join" class="link-btn">חבר הקלטות</button> · <button id="native-refresh" class="link-btn">רענן</button></span></div>
+
+  <div id="update-note" class="note" hidden>
+    <b>יש גרסה חדשה של האפליקציה</b>
+    <p>כדי לשמור הקלטות בספרייה של רגע אחד צריך להתקין את הגרסה החדשה פעם אחת. ההקלטות והסימונים שלך לא יימחקו.</p>
+    <a class="note-btn" href="https://github.com/Dovlmn/snip-android/releases/latest/download/snip.apk">הורדת הגרסה החדשה</a>
+  </div>
+
+  <!-- the library (Android app) -->
+  <div id="lib" hidden>
+    <div id="folder-head" class="folder-head" hidden>
+      <button id="folder-back" class="icon-btn" aria-label="חזרה לספרייה">→</button>
+      <div class="fh-text"><h2 id="folder-title"></h2><span id="folder-sub"></span></div>
+      <button id="folder-more" class="icon-btn" aria-label="פעולות על התיקייה">⋯</button>
+    </div>
+
+    <button id="import-btn" class="import-btn">
+      <span class="plus" aria-hidden="true">+</span>
+      <span><b>ייבוא הקלטה</b><small>מהרשמקול או מקובץ</small></span>
+    </button>
+
+    <section id="folders-sec">
+      <div class="list-head"><h2>תיקיות</h2><button id="new-folder" class="link-btn">+ תיקייה חדשה</button></div>
+      <div id="folders" class="folders"></div>
+    </section>
+
+    <div class="list-head" id="items-head"><h2 id="items-title">הקלטות אחרונות</h2><button id="lib-join" class="link-btn">חיבור הקלטות</button></div>
     <p id="join-hint" class="hint" hidden>בחר את ההקלטות שהן המשך זו של זו. הן יחוברו לפי סדר השעה שבה הוקלטו.</p>
-    <ul id="native-list"></ul>
-    <p id="native-msg" class="hint"></p>
-    <button id="native-all" class="link-btn">הצג את כל קבצי השמע בטלפון</button>
+    <ul id="lib-list" class="rec-list"></ul>
+    <button id="lib-more" class="link-btn center-btn" hidden></button>
+
+    <div id="lib-empty" class="empty" hidden>
+      <div class="empty-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <h3 id="empty-title">הספרייה עוד ריקה</h3>
+      <p id="empty-text">מייבאים לכאן את הקלטות הפגישות. מכאן הן נשמרות רק באפליקציה, ואפשר לסדר אותן בתיקייה לכל מטופל.</p>
+    </div>
   </div>
-  <button id="join-web" class="link-btn join-web">חבר כמה הקלטות שהן המשך זו של זו…</button>
-  <input id="joinpick" type="file" multiple accept=".m4a,.mp3,.wav,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav" hidden>
-  <div id="join-bar" class="export-bar" hidden><div class="join-actions"><button id="join-cancel" class="soft-btn">ביטול</button><button id="join-go" class="export-btn" disabled>בחר לפחות 2</button></div></div>
+
+  <!-- browser version (iPad / computer) -->
+  <div id="web-home">
+    <label class="big-btn" for="filepick">
+      <span>פתח הקלטה</span>
+      <small>M4A · MP3 · WAV</small>
+    </label>
+    <button id="join-web" class="link-btn join-web">חבר כמה הקלטות שהן המשך זו של זו…</button>
+    <div id="recent-wrap" hidden>
+      <h2>הקלטות קודמות</h2>
+      <p class="hint">הסימונים נשמרו. בחר שוב את אותו קובץ כדי להמשיך מאיפה שעצרת.</p>
+      <ul id="recent" class="rec-list"></ul>
+    </div>
+  </div>
+  <button id="phone-open" class="link-btn center-btn" hidden>ההקלטות בטלפון</button>
+
   <input id="filepick" type="file" accept=".m4a,.mp3,.wav,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav" hidden>
-  <div id="recent-wrap" hidden>
-    <h2>הקלטות קודמות</h2>
-    <p class="hint">הסימונים נשמרו. בחר שוב את אותו קובץ כדי להמשיך מאיפה שעצרת.</p>
-    <ul id="recent"></ul>
+  <input id="joinpick" type="file" multiple accept=".m4a,.mp3,.wav,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav" hidden>
+  <input id="importpick" type="file" multiple accept=".m4a,.mp3,.wav,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav" hidden>
+  <div id="join-bar" class="export-bar" hidden><div class="join-actions"><button id="join-cancel" class="soft-btn">ביטול</button><button id="join-go" class="export-btn" disabled>בחר לפחות 2</button></div></div>
+
+  <p class="privacy">🔒 ההקלטות לא עולות לשום מקום. הן נשמרות רק במכשיר, באפליקציה, ולא בשום ענן.</p>
+</section>
+
+<!-- PHONE RECORDINGS: choose what to import -->
+<section id="phone" class="view" hidden>
+  <div class="folder-head">
+    <button id="phone-back" class="icon-btn" aria-label="חזרה">→</button>
+    <div class="fh-text"><h2>ההקלטות בטלפון</h2><span id="phone-sub">בחר הקלטות לייבוא</span></div>
+    <button id="native-refresh" class="icon-btn" aria-label="רענן">↻</button>
   </div>
-  <p class="privacy">🔒 ההקלטות לא עולות לשום מקום. הקבצים נקראים ונגזרים בתוך המכשיר, והסימונים נשמרים רק בו.</p>
+  <div id="native-wrap">
+    <ul id="native-list" class="rec-list"></ul>
+    <p id="native-msg" class="hint"></p>
+    <button id="native-all" class="link-btn center-btn">הצג את כל קבצי השמע בטלפון</button>
+  </div>
+  <div id="phone-bar" class="export-bar" hidden><button id="phone-go" class="export-btn">ייבוא</button></div>
 </section>
 
 <!-- PLAYER -->
 <section id="player" class="view" hidden>
+  <div class="console">
   <div class="topbar">
     <button id="back" class="icon-btn" aria-label="חזרה">→</button>
     <input id="title" class="title-input" aria-label="שם ההקלטה" placeholder="שם ההקלטה">
@@ -66,7 +121,6 @@
     </div>
     <div class="times" dir="ltr"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
   </div>
-  <div id="chips" class="chips"></div>
 
   <div class="transport" dir="ltr">
     <button id="prev-seg" class="tr-btn seg-jump" aria-label="לקטע הקודם"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 9 12l10 7z"/></svg><span>קטע</span></button>
@@ -81,6 +135,8 @@
     <button class="chip" data-skip="30">+30</button>
   </div>
 
+  </div>
+  <div id="chips" class="chips"></div>
   <div class="mark-zone">
     <button id="mark" class="mark-btn">
       <span id="mark-main">סמן התחלה</span>
@@ -140,6 +196,9 @@
     <label class="row">מה כוללים בשם כל קובץ
       <select id="naming"><option value="full">שם ההקלטה + מספר + שם הקטע</option><option value="seg">שם הקטע בלבד</option></select>
     </label>
+    <label class="row" id="impdef-row" hidden>בייבוא מהרשמקול
+      <select id="impdef"><option value="ask">לשאול בכל פעם</option><option value="move">להעביר (המקור עובר לסל)</option><option value="copy">לשכפל (המקור נשאר)</option></select>
+    </label>
     <div class="help">
       <h4>סימון מהאוזניות</h4>
       <p>כפתור "הבא" באוזניות (בדרך כלל לחיצה כפולה) מסמן התחלה וסוף. כפתור "הקודם" (לחיצה משולשת) תופס את 30 השניות האחרונות.</p>
@@ -174,15 +233,29 @@
   </div>
 </div>
 
-<div id="item-sheet" class="sheet" hidden>
+<div id="choose-sheet" class="sheet" hidden>
   <div class="sheet-card">
-    <h3 id="item-title"></h3>
-    <div class="ed-actions" style="flex-direction:column">
-      <button id="item-open" class="soft-btn">פתח</button>
-      <button id="item-rename" class="soft-btn">שנה שם</button>
-      <button id="item-trash" class="soft-btn danger" style="flex:1">מחק (העבר לסל המחזור)</button>
-      <button id="item-close" class="soft-btn">סגור</button>
+    <h3 id="choose-title"></h3>
+    <p id="choose-text" class="help" hidden></p>
+    <div id="choose-opts" class="choose-opts"></div>
+  </div>
+</div>
+
+<div id="import-sheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <h3 id="imp-title">ייבוא</h3>
+    <label class="row">לאיזו תיקייה
+      <select id="imp-folder"></select>
+    </label>
+    <div id="imp-mode-wrap">
+      <p class="lbl">ומה לעשות בהקלטה שברשמקול?</p>
+      <div class="seg2" role="radiogroup">
+        <button id="imp-move" role="radio" class="on"><b>להעביר</b><small>נשמרת רק כאן. המקור עובר לסל של הטלפון</small></button>
+        <button id="imp-copy" role="radio"><b>לשכפל</b><small>נשמרת כאן, וגם נשארת ברשמקול</small></button>
+      </div>
+      <label class="check"><input type="checkbox" id="imp-remember"> זה יהיה הקבוע, בלי לשאול שוב</label>
     </div>
+    <div class="ed-actions"><button id="imp-cancel" class="soft-btn">ביטול</button><button id="imp-ok" class="export-btn">ייבוא</button></div>
   </div>
 </div>
 

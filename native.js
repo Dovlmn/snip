@@ -1,4 +1,4 @@
-// סניפ — bridge to the Android app (loaded only inside the installed APK).
+// רגע אחד — bridge to the Android app (loaded only inside the installed APK).
 // Recordings are read from the phone and copied into the app's private cache; nothing leaves the device.
 import { Capacitor, registerPlugin } from './capacitor-core.js';
 
@@ -38,3 +38,25 @@ export async function trash(ids) { return R.trash({ ids }); }
 export async function rename(id, name) { return R.rename({ id, name }); }
 /** Fires after Android's own dialogs (allow change / move to trash) close. */
 export function onChanged(cb) { R.addListener('changed', cb); }
+
+/* ---------- the app's own library (private storage, see RecordingsPlugin) ---------- */
+/** true when the installed APK already knows the library (older APKs get the new screen with an update notice) */
+export async function libSupported() { try { await R.libIndexGet(); return true; } catch (e) { return false; } }
+export async function libIndex() { const r = await R.libIndexGet(); try { return r.json ? JSON.parse(r.json) : null; } catch (e) { return null; } }
+export async function libSaveIndex(obj) { await R.libIndexPut({ json: JSON.stringify(obj) }); }
+export async function libImportMedia(item) { return R.libImportMedia({ id: item.id, name: item.name }); }
+/** a file shared to the app from the recorder, WhatsApp, Files… (already copied to the cache) */
+export function onSharedRaw(cb) { R.addListener('shared', r => cb(r)); }
+export async function pendingRaw() { const r = await R.takePending(); return r && r.path ? r : null; }
+export async function libImportCached(r) { return R.libImportCached({ path: r.path, name: r.name }); }
+/** write a Blob/File (picked file, joined recording) into the library, in chunks */
+export async function libWrite(blob, name) {
+  await R.saveBegin();
+  const CH = 3 << 20;
+  for (let o = 0; o < blob.size; o += CH) await R.saveChunk({ data: await b64(blob.slice(o, o + CH)) });
+  return R.libWriteEnd({ name });
+}
+export async function libOpen(it) { const r = await R.libPath({ file: it.file }); return toFile({ path: r.path, name: it.name }); }
+export async function libDelete(files) { return R.libDelete({ files }); }
+export async function libShare(it, mime) { return R.libShare({ file: it.file, name: it.name, mime }); }
+export async function libExport(it, mime) { return R.libExport({ file: it.file, name: it.name, mime }); }

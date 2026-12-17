@@ -3,7 +3,7 @@ import { openAudio, joinAudio } from './cutter.js';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const audio = $('#audio');
-const COLORS = ['#2563eb', '#f4512c', '#f59e0b', '#14b8a6', '#a855f7', '#ec4899', '#22c55e', '#0ea5e9'];
+const COLORS = ['#C4572E', '#3E7C8C', '#D99A2B', '#6F8A45', '#8E5E9E', '#B5475B', '#4F74A8', '#9A6E44'];
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
 const NATIVE = !!(window.androidBridge || (window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android'));
 let N = null; // native bridge (Android app only)
@@ -31,7 +31,7 @@ let src = null, url = null, P = null;
 let openId = null;        // segment awaiting its end
 let previewEnd = null;    // stop time when previewing
 let editId = null;        // segment open in the zoom editor
-let settings = { preroll: 3, naming: 'full', speed: 1 };
+let settings = { preroll: 3, naming: 'full', speed: 1, importMode: 'ask' };
 let saveT = null, actMain = null, lastCur = null;
 
 const fmt = t => { t = Math.max(0, t || 0); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = Math.floor(t % 60);
@@ -86,15 +86,36 @@ async function loudness(t0, t1, n, onPart) {
   return src.activity ? src.activity(t0, t1, n) : new Float32Array(n).fill(0.5);
 }
 
-/* ---------- home ---------- */
+/* ---------- choosers (one sheet for menus and confirmations) ---------- */
+function choose(title, opts, text) {
+  return new Promise(res => {
+    const sh = $('#choose-sheet'), box = $('#choose-opts');
+    $('#choose-title').textContent = title;
+    $('#choose-text').hidden = !text; $('#choose-text').textContent = text || '';
+    box.innerHTML = '';
+    const done = v => { sh.hidden = true; sh.onclick = null; res(v); };
+    for (const o of opts) {
+      const b = document.createElement('button');
+      b.className = 'choose-btn' + (o.danger ? ' danger' : '') + (o.main ? ' main' : '');
+      b.innerHTML = '<b></b>' + (o.sub ? '<small></small>' : '');
+      b.querySelector('b').textContent = o.label; if (o.sub) b.querySelector('small').textContent = o.sub;
+      b.onclick = () => done(o.value); box.append(b);
+    }
+    const c = document.createElement('button'); c.className = 'choose-btn cancel'; c.innerHTML = '<b>ביטול</b>'; c.onclick = () => done(null); box.append(c);
+    sh.onclick = e => { if (e.target === sh) done(null); };
+    sh.hidden = false;
+  });
+}
+
+/* ---------- browser version: recent files ---------- */
 async function renderRecent() {
-  if (NATIVE) { $('#recent-wrap').hidden = true; return; } // the phone list shows saved marks instead
+  if (NATIVE) { $('#recent-wrap').hidden = true; return; }
   const all = (await dbAll()).sort((a, b) => b.updated - a.updated);
   $('#recent-wrap').hidden = !all.length;
   const ul = $('#recent'); ul.innerHTML = '';
   for (const p of all) {
     const li = document.createElement('li');
-    li.innerHTML = `<div class="rt"><b></b><span></span></div><button aria-label="מחק">🗑</button>`;
+    li.innerHTML = `<div class="rt"><b></b><span></span></div><button class="more" aria-label="מחק">🗑</button>`;
     li.querySelector('b').textContent = p.title || p.fileName;
     li.querySelector('span').textContent = `${p.segs.length} קטעים · ${new Date(p.updated).toLocaleDateString('he-IL')} · ${p.fileName}`;
     li.querySelector('.rt').onclick = () => { toast(`בחר את הקובץ "${p.fileName}"`); $('#filepick').click(); };
@@ -105,8 +126,10 @@ async function renderRecent() {
     ul.append(li);
   }
 }
-/* ---------- joining recordings that continue each other ---------- */
+
+/* ---------- names ---------- */
 const baseName = n => n.replace(/\.[^.]+$/, '');
+const extOf = n => (n.match(/\.[^.]+$/) || ['.m4a'])[0];
 const BAD = /[\\/:*?"<>|]/;
 function askName(title, initial, okText) {
   return new Promise(res => {
@@ -123,8 +146,315 @@ function askName(title, initial, okText) {
     inp.onkeydown = e => { if (e.key === 'Enter') $('#name-ok').click(); };
   });
 }
+// marks are kept per file name + size, so they move with a renamed file
+async function moveMarks(oldId, newName, size, oldBase, newBase) {
+  const p = await dbGet(oldId); if (!p) return;
+  await dbDel(oldId);
+  p.id = newName + '|' + size; p.fileName = newName; if (p.title === oldBase) p.title = newBase;
+  await dbPut(p);
+}
+const mimeOf = n => /\.mp3$/i.test(n) ? 'audio/mpeg' : /\.wav$/i.test(n) ? 'audio/wav' : 'audio/mp4';
+const dateText = d => new Date(d).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' });
+const timeText = d => new Date(d).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+
+/* ================= the library (Android app) =================
+ * The recordings themselves sit in the app's private storage; LIB is their catalogue
+ * (names, folders, dates), saved next to them as index.json. */
+let LIB = { v: 1, folders: [], items: [] }, libOK = false, folderView = null, libLimit = 30, libItem = null;
+const FOLDER_COLORS = ['#C4572E', '#3E7C8C', '#D99A2B', '#6F8A45', '#8E5E9E', '#B5475B', '#4F74A8', '#9A6E44'];
+let libSaving = Promise.resolve();
+function saveLib() { const snap = JSON.parse(JSON.stringify(LIB)); libSaving = libSaving.then(() => N.libSaveIndex(snap)).catch(e => toast('שמירת הספרייה נכשלה: ' + (e.message || e), null, null, 7000)); return libSaving; }
+const folderOf = id => LIB.folders.find(f => f.id === id);
+const folderName = id => (folderOf(id) || {}).name || '';
+const inFolder = id => LIB.items.filter(i => (i.folder || '') === id);
+const byDate = (a, b) => (b.date || b.added) - (a.date || a.added);
+function addItem(info, meta) {
+  const it = { id: uid() + uid(), file: info.file, size: info.size, name: meta.name, folder: meta.folder || '', date: meta.date || Date.now(), dur: meta.dur || 0, added: Date.now() };
+  LIB.items.push(it); return it;
+}
+
+async function renderHome() {
+  if (!libOK) return;
+  const saved = new Map((await dbAll()).map(p => [p.id, p]));
+  const fv = folderView;
+  $('#folder-head').hidden = fv === null; $('#folders-sec').hidden = fv !== null || joinMode || !LIB.items.length && !LIB.folders.length;
+  $('#import-btn').hidden = joinMode;
+  if (fv !== null) {
+    $('#folder-title').textContent = fv === '' ? 'ללא תיקייה' : folderName(fv);
+    const n = inFolder(fv).length; $('#folder-sub').textContent = n === 1 ? 'הקלטה אחת' : `${n} הקלטות`;
+    $('#folder-more').hidden = fv === '';
+  }
+  // folder tiles
+  const box = $('#folders'); box.innerHTML = '';
+  const tiles = [...LIB.folders].sort((a, b) => a.name.localeCompare(b.name, 'he')).map(f => ({ id: f.id, name: f.name, color: f.color }));
+  if (inFolder('').length && LIB.folders.length) tiles.push({ id: '', name: 'ללא תיקייה', color: null });
+  for (const f of tiles) {
+    const items = inFolder(f.id).sort(byDate);
+    const b = document.createElement('button'); b.className = 'folder';
+    b.innerHTML = '<span class="fi"></span><span class="ft"><b></b><small></small></span>';
+    const fi = b.querySelector('.fi');
+    fi.textContent = f.color === null ? '…' : (f.name.trim()[0] || '?');
+    fi.style.setProperty('--c', f.color === null ? 'var(--mut)' : FOLDER_COLORS[(f.color || 0) % FOLDER_COLORS.length]);
+    b.querySelector('b').textContent = f.name;
+    b.querySelector('small').textContent = items.length ? (items.length === 1 ? 'הקלטה אחת' : items.length + ' הקלטות') : 'ריקה';
+    b.onclick = () => { folderView = f.id; libLimit = 30; pushNav(); renderHome(); window.scrollTo(0, 0); };
+    box.append(b);
+  }
+  if (!tiles.length) box.innerHTML = '<p class="hint folders-hint">אפשר לפתוח תיקייה לכל מטופל ולשמור בה את הפגישות שלו.</p>';
+
+  // recordings
+  const list = (fv === null ? [...LIB.items] : inFolder(fv)).sort(byDate);
+  $('#items-title').textContent = fv === null ? 'הקלטות אחרונות' : 'הקלטות';
+  $('#lib-join').hidden = list.length < 2 && !joinMode;
+  $('#lib-join').textContent = joinMode ? 'ביטול' : 'חיבור הקלטות';
+  $('#join-hint').hidden = !joinMode;
+  const ul = $('#lib-list'); ul.innerHTML = '';
+  const shown = list.slice(0, libLimit);
+  for (const it of shown) {
+    const li = document.createElement('li'); li.dataset.id = it.id;
+    const p = saved.get(it.name + '|' + it.size);
+    li.innerHTML = '<div class="nt"><b></b><span></span></div>';
+    li.querySelector('b').textContent = baseName(it.name);
+    const parts = [dateText(it.date), timeText(it.date)]; if (it.dur) parts.push(fmt(it.dur));
+    li.querySelector('span').textContent = parts.join(' · ');
+    if (fv === null && it.folder) { const fl = document.createElement('em'); fl.className = 'fl'; fl.textContent = folderName(it.folder); li.querySelector('.nt').append(fl); }
+    if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = p.segs.length === 1 ? 'רגע אחד' : `${p.segs.length} רגעים`; li.append(b); }
+    if (joinMode) li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>');
+    else { const mb = document.createElement('button'); mb.className = 'more'; mb.textContent = '⋯'; mb.setAttribute('aria-label', 'פעולות');
+      mb.onclick = ev => { ev.stopPropagation(); itemMenu(it); }; li.append(mb); }
+    li.onclick = () => {
+      if (joinMode) { if (picked.has(it.id)) picked.delete(it.id); else picked.set(it.id, it); renderJoinState(); return; }
+      openLib(it);
+    };
+    ul.append(li);
+  }
+  $('#lib-more').hidden = list.length <= libLimit;
+  $('#lib-more').textContent = `הצג את כל ${list.length} ההקלטות`;
+  const empty = !list.length;
+  $('#lib-empty').hidden = !empty; $('#items-head').hidden = empty; ul.hidden = empty;
+  if (empty) {
+    $('#empty-title').textContent = fv === null ? 'הספרייה עוד ריקה' : 'אין עדיין הקלטות בתיקייה';
+    $('#empty-text').textContent = fv === null
+      ? 'מייבאים לכאן את הקלטות הפגישות. מכאן הן נשמרות רק באפליקציה, ואפשר לסדר אותן בתיקייה לכל מטופל.'
+      : 'לוחצים "ייבוא הקלטה" כדי להוסיף לכאן פגישות, או מעבירים לכאן הקלטה מהספרייה דרך ⋯.';
+  }
+  renderJoinState();
+}
+$('#lib-more').onclick = () => { libLimit = 1e9; renderHome(); };
+$('#folder-back').onclick = () => uiBack();
+
+async function openLib(it) {
+  busy(true, 'פותח את ההקלטה…');
+  try { const f = await N.libOpen(it); busy(false); libItem = it; loadFile(f); }
+  catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה: ' + (e && (e.message || e)), null, null, 8000); }
+}
+
+/* folders */
+async function pickFolder(title, current) {
+  const opts = [...LIB.folders].sort((a, b) => a.name.localeCompare(b.name, 'he'))
+    .map(f => ({ label: f.name + (f.id === current ? ' ✓' : ''), value: f.id }));
+  opts.push({ label: 'ללא תיקייה' + (current === '' ? ' ✓' : ''), value: '' });
+  opts.push({ label: '+ תיקייה חדשה', value: '__new' });
+  const v = await choose(title, opts);
+  if (v === '__new') { const f = await newFolder(); return f ? f.id : null; }
+  return v;
+}
+async function newFolder() {
+  const name = await askName('שם התיקייה (למשל שם המטופל או כינוי)', '', 'צור');
+  if (!name) return null;
+  if (LIB.folders.some(f => f.name === name)) { toast('כבר יש תיקייה בשם הזה'); return LIB.folders.find(f => f.name === name); }
+  const f = { id: uid(), name, color: LIB.folders.length % FOLDER_COLORS.length, created: Date.now() };
+  LIB.folders.push(f); await saveLib(); renderHome(); return f;
+}
+$('#new-folder').onclick = () => newFolder();
+$('#folder-more').onclick = async () => {
+  const f = folderOf(folderView); if (!f) return;
+  const v = await choose(f.name, [{ label: 'שינוי שם', value: 'rename' }, { label: 'מחיקת התיקייה', sub: 'ההקלטות שבה יישארו בספרייה, ללא תיקייה', value: 'del', danger: true }]);
+  if (v === 'rename') { const n = await askName('שם חדש לתיקייה', f.name); if (n) { f.name = n; await saveLib(); renderHome(); } }
+  if (v === 'del') { inFolder(f.id).forEach(i => i.folder = ''); LIB.folders = LIB.folders.filter(x => x !== f); folderView = null; await saveLib(); renderHome(); toast('התיקייה נמחקה. ההקלטות שבה נשארו בספרייה.'); }
+};
+
+/* one recording */
+async function itemMenu(it) {
+  const v = await choose(baseName(it.name), [
+    { label: 'פתיחה', value: 'open', main: true },
+    { label: 'שינוי שם', value: 'rename' },
+    { label: 'העברה לתיקייה', sub: it.folder ? 'עכשיו ב: ' + folderName(it.folder) : 'עכשיו ללא תיקייה', value: 'move' },
+    { label: 'שליחת ההקלטה המלאה', sub: 'דרייב, ווטסאפ…', value: 'share' },
+    { label: 'שמירת עותק בטלפון', sub: 'בתיקייה Recordings/רגע אחד', value: 'export' },
+    { label: 'מחיקה', value: 'del', danger: true },
+  ]);
+  if (v === 'open') openLib(it);
+  if (v === 'rename') {
+    const n = await askName('שם חדש להקלטה', baseName(it.name)); if (!n || n + extOf(it.name) === it.name) return;
+    const old = it.name; it.name = n + extOf(old);
+    await moveMarks(old + '|' + it.size, it.name, it.size, baseName(old), n);
+    await saveLib(); renderHome(); toast('השם שונה');
+  }
+  if (v === 'move') { const f = await pickFolder('להעביר לתיקייה', it.folder || ''); if (f === null || f === undefined) return; it.folder = f; await saveLib(); renderHome(); toast(f ? 'הועבר ל' + folderName(f) : 'הועבר ל"ללא תיקייה"'); }
+  if (v === 'share') { try { await N.libShare(it, mimeOf(it.name)); } catch (e) { toast('השליחה נכשלה: ' + (e.message || e), null, null, 6000); } }
+  if (v === 'export') { busy(true, 'שומר עותק בטלפון…'); try { await N.libExport(it, mimeOf(it.name)); busy(false); toast('נשמר עותק בתיקייה Recordings/רגע אחד'); } catch (e) { busy(false); toast('השמירה נכשלה: ' + (e.message || e), null, null, 6000); } }
+  if (v === 'del') {
+    const ok = await choose('למחוק את "' + baseName(it.name) + '"?', [{ label: 'מחיקה סופית', value: true, danger: true }],
+      'ההקלטה והרגעים שסימנת בה יימחקו מהאפליקציה, ואי אפשר יהיה לשחזר אותם.');
+    if (ok) await removeItems([it]);
+  }
+}
+async function removeItems(items) {
+  try { await N.libDelete(items.map(i => i.file)); } catch (e) { toast('המחיקה נכשלה: ' + (e.message || e), null, null, 6000); return; }
+  const ids = new Set(items.map(i => i.id));
+  LIB.items = LIB.items.filter(i => !ids.has(i.id));
+  for (const i of items) { try { await dbDel(i.name + '|' + i.size); } catch (e) { } }
+  await saveLib(); renderHome(); toast(items.length === 1 ? 'ההקלטה נמחקה' : `${items.length} הקלטות נמחקו`);
+}
+
+/* ---------- importing ---------- */
+$('#import-btn').onclick = async () => {
+  const v = await choose('ייבוא הקלטה', [
+    { label: 'מההקלטות בטלפון', sub: 'הרשמקול של הטלפון', value: 'phone', main: true },
+    { label: 'מקובץ', sub: 'קבצים, הורדות, דרייב…', value: 'file' },
+  ]);
+  if (v === 'phone') openPhone();
+  if (v === 'file') $('#importpick').click();
+};
+// the import options sheet: folder, and what happens to the recorder's copy
+function importOptions(n, fromRecorder) {
+  return new Promise(res => {
+    $('#imp-title').textContent = n === 1 ? 'ייבוא הקלטה אחת' : `ייבוא ${n} הקלטות`;
+    const sel = $('#imp-folder'); sel.innerHTML = '';
+    const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); };
+    add('', 'ללא תיקייה');
+    [...LIB.folders].sort((a, b) => a.name.localeCompare(b.name, 'he')).forEach(f => add(f.id, f.name));
+    add('__new', '+ תיקייה חדשה…');
+    sel.value = folderView && folderOf(folderView) ? folderView : '';
+    sel.onchange = async () => { if (sel.value !== '__new') return; const f = await newFolder(); if (f) { add(f.id, f.name); sel.value = f.id; } else sel.value = ''; };
+    const ask = fromRecorder && settings.importMode === 'ask';
+    $('#imp-mode-wrap').hidden = !ask;
+    let mode = settings.importMode === 'copy' ? 'copy' : 'move';
+    const paint = () => { $('#imp-move').classList.toggle('on', mode === 'move'); $('#imp-copy').classList.toggle('on', mode === 'copy');
+      $('#imp-move').setAttribute('aria-checked', mode === 'move'); $('#imp-copy').setAttribute('aria-checked', mode === 'copy'); };
+    $('#imp-move').onclick = () => { mode = 'move'; paint(); }; $('#imp-copy').onclick = () => { mode = 'copy'; paint(); }; paint();
+    $('#imp-remember').checked = false;
+    const done = v => { $('#import-sheet').hidden = true; res(v); };
+    $('#imp-cancel').onclick = () => done(null);
+    $('#imp-ok').onclick = () => {
+      if (ask && $('#imp-remember').checked) { settings.importMode = mode; kvSet('settings', settings); }
+      done({ folder: sel.value === '__new' ? '' : sel.value, mode: fromRecorder ? (ask ? mode : settings.importMode) : 'copy' });
+    };
+    $('#import-sheet').hidden = false;
+  });
+}
+// from files picked in the system picker
+$('#importpick').addEventListener('change', async e => {
+  const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
+  const o = await importOptions(fs.length, false); if (!o) return;
+  let done = 0;
+  for (const f of fs) {
+    busy(true, fs.length > 1 ? `מייבא ${done + 1} מתוך ${fs.length}…` : 'מייבא את ההקלטה…');
+    try { let d = 0; try { d = (await openAudio(f)).duration || 0; } catch (x) { }
+      const info = await N.libWrite(f, f.name); addItem(info, { name: f.name, folder: o.folder, date: f.lastModified, dur: d }); done++; }
+    catch (err) { toast(`"${f.name}" לא יובא: ` + (err.message || err), null, null, 6000); }
+  }
+  busy(false); await saveLib(); afterImport(done, o.folder);
+});
+function afterImport(n, folder) {
+  if (!n) return;
+  folderView = folder || (LIB.folders.length ? '' : null); if (folderView === '' && !LIB.folders.length) folderView = null;
+  if (!$('#phone').hidden && history.state && history.state.d) history.replaceState(null, '');
+  showView('home'); renderHome(); window.scrollTo(0, 0);
+  toast(n === 1 ? 'ההקלטה נשמרה בספרייה' : `${n} הקלטות נשמרו בספרייה`);
+}
+// a file shared to the app from another app: kept in the library, then opened
+async function receiveShared(r) {
+  try {
+    const info = await N.libImportCached(r);
+    const it = addItem(info, { name: r.name, folder: '', date: Date.now() });
+    await saveLib(); renderHome();
+    closeEditor(); if (P) { audio.pause(); save(); }
+    await openLib(it);
+    toast('ההקלטה נשמרה בספרייה', 'לתיקייה', async () => { const f = await pickFolder('לאיזו תיקייה', ''); if (f) { it.folder = f; await saveLib(); renderHome(); toast('הועבר ל' + folderName(f)); } }, 7000);
+  } catch (e) { toast('לא הצלחתי לשמור את ההקלטה ששותפה: ' + (e.message || e), null, null, 7000); }
+}
+
+/* ---------- the phone's recordings ---------- */
+let showAll = false, phonePicked = new Map(), nativeItems = [];
+function showView(v) { for (const id of ['home', 'player', 'phone']) $('#' + id).hidden = id !== v; }
+function openPhone() { phonePicked.clear(); showView('phone'); pushNav(); window.scrollTo(0, 0); renderNative(); }
+$('#phone-open').onclick = () => openPhone();
+$('#phone-back').onclick = () => uiBack();
+const inLib = it => LIB.items.some(i => i.name === it.name && i.size === it.size);
+async function renderNative() {
+  if (!N) return;
+  const ul = $('#native-list'), msg = $('#native-msg');
+  $('#phone-sub').textContent = libOK ? 'בחר הקלטות לייבוא' : 'לחיצה פותחת את ההקלטה';
+  let items;
+  try { items = await N.list(showAll); }
+  catch (e) { ul.innerHTML = ''; msg.textContent = 'כדי להציג את ההקלטות צריך לאשר גישה לקבצי שמע. אפשר לאשר בהגדרות הטלפון ← אפליקציות ← רגע אחד ← הרשאות.'; return; }
+  nativeItems = items;
+  const saved = new Map((await dbAll()).map(p => [p.id, p]));
+  ul.innerHTML = ''; msg.textContent = items.length ? '' : (showAll ? 'לא נמצאו קבצי שמע.' : 'לא נמצאו הקלטות בתיקיית Recordings.');
+  $('#native-all').textContent = showAll ? 'הצג רק הקלטות' : 'הצג את כל קבצי השמע בטלפון';
+  for (const it of items) {
+    const li = document.createElement('li'); const p = saved.get(it.name + '|' + it.size); const have = libOK && inLib(it);
+    li.innerHTML = '<div class="nt"><b></b><span></span></div>';
+    li.querySelector('b').textContent = baseName(it.name);
+    li.querySelector('span').textContent = `${dateText(it.date)} · ${timeText(it.date)} · ${fmt(it.duration)}`;
+    if (have) { const b = document.createElement('span'); b.className = 'badge quiet'; b.textContent = 'בספרייה'; li.append(b); }
+    else if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${p.segs.length} רגעים`; li.append(b); }
+    const k = String(it.id); li.dataset.id = k;
+    if (libOK) { li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>'); li.classList.toggle('picked', phonePicked.has(k)); }
+    li.onclick = async () => {
+      if (libOK) { if (phonePicked.has(k)) phonePicked.delete(k); else phonePicked.set(k, it); renderPhonePick(); return; }
+      busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); libItem = null; loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה: ' + (e && (e.message || e)), null, null, 9000); } };
+    ul.append(li);
+  }
+  renderPhonePick();
+}
+function renderPhonePick() {
+  $$('#native-list li').forEach(li => { const on = phonePicked.has(li.dataset.id); li.classList.toggle('picked', on); const s = li.querySelector('.sel'); if (s) s.textContent = on ? '✓' : ''; });
+  const n = phonePicked.size; $('#phone-bar').hidden = !libOK || !n;
+  $('#phone-go').textContent = n === 1 ? 'ייבוא הקלטה אחת' : `ייבוא ${n} הקלטות`;
+}
+$('#phone-go').onclick = async () => {
+  const its = [...phonePicked.values()].sort((a, b) => a.date - b.date); if (!its.length) return;
+  const o = await importOptions(its.length, true); if (!o) return;
+  const done = [];
+  for (let i = 0; i < its.length; i++) {
+    busy(true, its.length > 1 ? `מייבא ${i + 1} מתוך ${its.length}…` : 'מייבא את ההקלטה…');
+    try { const info = await N.libImportMedia(its[i]); addItem(info, { name: its[i].name, folder: o.folder, date: its[i].date, dur: its[i].duration }); done.push(its[i]); }
+    catch (e) { toast(`"${its[i].name}" לא יובא: ` + (e.message || e), null, null, 6000); }
+  }
+  busy(false); await saveLib(); phonePicked.clear();
+  afterImport(done.length, o.folder);
+  if (o.mode === 'move' && done.length) {
+    try { await N.trash(done.map(i => i.id)); } catch (e) { toast('ההקלטות יובאו, אבל לא הצלחתי להסיר אותן מהרשמקול: ' + (e.message || e), null, null, 8000); }
+  }
+};
+$('#native-refresh').onclick = () => renderNative();
+$('#native-all').onclick = () => { showAll = !showAll; renderNative(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && N && !$('#phone').hidden) renderNative(); });
+
+/* ---------- joining recordings that continue each other ---------- */
+let joinMode = false; const picked = new Map();
+function renderJoinState() {
+  $('#join-bar').hidden = !joinMode;
+  const order = [...picked.values()].sort((x, y) => x.date - y.date);
+  $$('#lib-list li').forEach(li => { const it = picked.get(li.dataset.id); li.classList.toggle('picked', !!it);
+    const s = li.querySelector('.sel'); if (s) s.textContent = it ? order.indexOf(it) + 1 : ''; });
+  $('#join-go').disabled = order.length < 2;
+  $('#join-go').textContent = order.length < 2 ? 'בחר לפחות 2' : `חבר ${order.length} הקלטות`;
+}
+function setJoinMode(on) { joinMode = on; picked.clear(); renderHome(); }
+$('#lib-join').onclick = () => setJoinMode(!joinMode);
+$('#join-cancel').onclick = () => setJoinMode(false);
+$('#join-go').onclick = async () => {
+  const order = [...picked.values()].sort((x, y) => x.date - y.date); if (order.length < 2) return;
+  busy(true, 'פותח את ההקלטות…');
+  try { const fs = []; for (const it of order) fs.push(await N.libOpen(it)); busy(false); joinMode = false; picked.clear(); renderHome(); await joinAndOpen(fs, order); }
+  catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטות: ' + (e && (e.message || e)), null, null, 7000); }
+};
 async function joinAndOpen(files, items) {
-  const ext = (files[0].name.match(/\.[^.]+$/) || ['.m4a'])[0];
+  const ext = extOf(files[0].name);
   const suggested = files.length === 2 ? `${baseName(files[0].name)} + ${baseName(files[1].name)}` : `${baseName(files[0].name)} + ${files.length - 1} המשכים`;
   const chosen = await askName(`שם לקובץ המחובר (${files.length} הקלטות)`, suggested, 'חבר');
   if (!chosen) return;
@@ -133,23 +463,26 @@ async function joinAndOpen(files, items) {
     const blob = await joinAudio(files);
     const name = chosen + ext;
     const file = new File([blob], name, { type: blob.type, lastModified: Date.now() });
-    let saved = false;
-    if (N && items) { busy(true, 'שומר את הקובץ המחובר בטלפון…');
-      try { await N.saveJoined(blob, name, blob.type || 'audio/mp4', items[0].id); saved = true; }
-      catch (e) { toast('הקובץ חובר ונפתח, אבל לא נשמר בטלפון. כדי לשמור צריך את גרסת ה-APK החדשה.', null, null, 8000); } }
+    let it = null;
+    if (N && libOK && items) { busy(true, 'שומר את הקובץ המחובר בספרייה…');
+      const info = await N.libWrite(blob, name);
+      it = addItem(info, { name, folder: items[0].folder, date: items[0].date }); await saveLib(); }
     busy(false);
-    await loadFile(file);
-    if (saved || !N) showJoined(file, saved, items);
+    libItem = it; await loadFile(file);
+    if (it) showJoined(file, items); else if (!N) showJoinedWeb(file);
   } catch (e) { busy(false); toast(e.message || 'החיבור נכשל', null, null, 7000); }
 }
-function showJoined(file, saved, items) {
-  const n = items ? items.length : 2;
-  $('#joined-text').textContent = saved
-    ? `"${baseName(file.name)}" נשמר בטלפון, באותה תיקייה של ההקלטות. מעכשיו עובדים איתו. מה לעשות עם ${n} הקבצים המקוריים? אם תעביר אותם לסל, אנדרואיד יבקש אישור, ואפשר לשחזר אותם משם 30 יום.`
-    : `ההקלטות חוברו ונפתחו. אפשר לשמור את הקובץ המחובר, ואז לעבוד רק איתו. את המקוריים צריך למחוק ידנית.`;
-  $('#joined-trash').hidden = !saved; $('#joined-download').hidden = saved;
-  $('#joined-trash').onclick = async () => { $('#joined-sheet').hidden = true;
-    try { await N.trash(items.map(i => i.id)); } catch (e) { toast('לא הצלחתי להעביר לסל: ' + (e.message || e), null, null, 7000); } };
+function showJoined(file, items) {
+  $('#joined-text').textContent = `"${baseName(file.name)}" נשמר בספרייה, ומעכשיו עובדים איתו. מה לעשות עם ${items.length} ההקלטות המקוריות?`;
+  $('#joined-trash').textContent = 'למחוק את המקוריות מהספרייה'; $('#joined-trash').hidden = false; $('#joined-download').hidden = true;
+  $('#joined-keep').textContent = 'להשאיר גם אותן';
+  $('#joined-trash').onclick = async () => { $('#joined-sheet').hidden = true; await removeItems(items); };
+  $('#joined-keep').onclick = () => { $('#joined-sheet').hidden = true; };
+  $('#joined-sheet').hidden = false;
+}
+function showJoinedWeb(file) {
+  $('#joined-text').textContent = 'ההקלטות חוברו ונפתחו. אפשר לשמור את הקובץ המחובר, ואז לעבוד רק איתו. את המקוריים צריך למחוק ידנית.';
+  $('#joined-trash').hidden = true; $('#joined-download').hidden = false;
   $('#joined-download').onclick = () => { $('#joined-sheet').hidden = true; downloadAll([{ blob: file, name: file.name }]); };
   $('#joined-keep').onclick = () => { $('#joined-sheet').hidden = true; };
   $('#joined-sheet').hidden = false;
@@ -161,87 +494,10 @@ $('#joinpick').addEventListener('change', e => {
   joinAndOpen(fs);
 });
 
-/* ---------- phone recordings (Android app) ---------- */
-let joinMode = false; const picked = new Map(); let nativeItems = [];
-function renderJoinState() {
-  $('#join-bar').hidden = !joinMode; $('#join-hint').hidden = !joinMode;
-  $('#native-join').textContent = joinMode ? 'ביטול חיבור' : 'חבר הקלטות';
-  const order = [...picked.values()].sort((x, y) => x.date - y.date);
-  $$('#native-list li').forEach(li => { const it = picked.get(li.dataset.id); li.classList.toggle('picked', !!it);
-    const s = li.querySelector('.sel'); if (s) s.textContent = it ? order.indexOf(it) + 1 : ''; });
-  $('#join-go').disabled = order.length < 2;
-  $('#join-go').textContent = order.length < 2 ? 'בחר לפחות 2' : `חבר ${order.length} הקלטות ופתח`;
-}
-function setJoinMode(on) { joinMode = on; picked.clear(); renderNative(); }
-$('#native-join').onclick = () => setJoinMode(!joinMode);
-$('#join-cancel').onclick = () => setJoinMode(false);
-$('#join-go').onclick = async () => {
-  const order = [...picked.values()].sort((x, y) => x.date - y.date); if (order.length < 2) return;
-  busy(true, 'פותח את ההקלטות…');
-  try { const fs = []; for (const it of order) fs.push(await N.open(it)); busy(false); joinMode = false; picked.clear(); renderJoinState(); await joinAndOpen(fs, order); }
-  catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטות: ' + (e && (e.message || e)), null, null, 7000); }
-};
-let showAll = false;
-function itemMenu(it, li) {
-  $('#item-title').textContent = baseName(it.name); $('#item-sheet').hidden = false;
-  const close = () => $('#item-sheet').hidden = true;
-  $('#item-close').onclick = close;
-  $('#item-open').onclick = () => { close(); li.click(); };
-  $('#item-rename').onclick = async () => { close();
-    const ext = (it.name.match(/\.[^.]+$/) || [''])[0];
-    const v = await askName('שם חדש להקלטה', baseName(it.name)); if (!v || v + ext === it.name) return;
-    try {
-      await N.rename(it.id, v + ext);
-      await moveMarks(it.name + '|' + it.size, v + ext, it.size, baseName(it.name), v);
-      toast('השם שונה'); renderNative();
-    } catch (e) { toast((e && (e.message || '')).includes('cancelled') ? 'שינוי השם בוטל' : 'לא הצלחתי לשנות את השם: ' + (e.message || e), null, null, 7000); }
-  };
-  $('#item-trash').onclick = async () => { close();
-    try { await N.trash([it.id]); } catch (e) { toast('לא הצלחתי למחוק: ' + (e.message || e), null, null, 7000); } };
-}
-// marks are kept per file name, so they move with a renamed file
-async function moveMarks(oldId, newName, size, oldBase, newBase) {
-  const p = await dbGet(oldId); if (!p) return;
-  await dbDel(oldId);
-  p.id = newName + '|' + size; p.fileName = newName; if (p.title === oldBase) p.title = newBase;
-  await dbPut(p);
-}
-$('#item-sheet').onclick = e => { if (e.target.id === 'item-sheet') $('#item-sheet').hidden = true; };
-
-async function renderNative() {
-  if (!N) return;
-  const ul = $('#native-list'), msg = $('#native-msg');
-  let items;
-  try { items = await N.list(showAll); }
-  catch (e) { ul.innerHTML = ''; msg.textContent = 'כדי להציג את ההקלטות צריך לאשר גישה לקבצי שמע. אפשר לאשר בהגדרות הטלפון ← אפליקציות ← סניפ ← הרשאות.'; return; }
-  const saved = new Map((await dbAll()).map(p => [p.id, p]));
-  ul.innerHTML = ''; msg.textContent = items.length ? '' : (showAll ? 'לא נמצאו קבצי שמע.' : 'לא נמצאו הקלטות בתיקיית Recordings.');
-  $('#native-all').textContent = showAll ? 'הצג רק הקלטות' : 'הצג את כל קבצי השמע בטלפון';
-  for (const it of items) {
-    const li = document.createElement('li'); const p = saved.get(it.name + '|' + it.size);
-    li.innerHTML = '<div class="nt"><b></b><span></span></div>';
-    li.querySelector('b').textContent = it.name.replace(/\.[^.]+$/, '');
-    li.querySelector('span').textContent = `${new Date(it.date).toLocaleDateString('he-IL')} · ${new Date(it.date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })} · ${fmt(it.duration)}`;
-    if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${p.segs.length} קטעים`; li.append(b); }
-    li.dataset.id = String(it.id);
-    if (!joinMode) { const mb = document.createElement('button'); mb.className = 'more'; mb.textContent = '⋯'; mb.setAttribute('aria-label', 'פעולות');
-      mb.onclick = ev => { ev.stopPropagation(); itemMenu(it, li); }; li.append(mb); }
-    if (joinMode) li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>');
-    li.onclick = async () => {
-      if (joinMode) { const k = String(it.id); if (picked.has(k)) picked.delete(k); else picked.set(k, it); renderJoinState(); return; }
-      busy(true, 'פותח את ההקלטה…'); try { const f = await N.open(it); busy(false); loadFile(f); } catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטה: ' + (e && (e.message || e.errorMessage || e)), null, null, 9000); } };
-    ul.append(li);
-  }
-  renderJoinState();
-}
-$('#native-refresh').onclick = () => renderNative();
-$('#native-all').onclick = () => { showAll = !showAll; renderNative(); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && N && !$('#home').hidden) renderNative(); });
-
-$('#filepick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
+$('#filepick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; libItem = null; if (f) loadFile(f); });
 
 async function loadFile(f) {
-  joinMode = false; picked.clear(); $('#join-bar').hidden = true;
+  joinMode = false; picked.clear(); $('#join-bar').hidden = true; $('#phone-bar').hidden = true;
   busy(true, 'פותח את ההקלטה…');
   try { src = await openAudio(f); }
   catch (err) { busy(false); toast(err.message || 'לא הצלחתי לפתוח את הקובץ', null, null, 5000); return; }
@@ -256,12 +512,27 @@ async function loadFile(f) {
   await new Promise(r => { if (audio.readyState >= 1) r(); else audio.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 3000); });
   if (P.pos) audio.currentTime = Math.min(P.pos, dur() - 1);
   busy(false);
-  $('#home').hidden = true; $('#player').hidden = false;
+  if ($('#player').hidden) pushNav();
+  showView('player'); window.scrollTo(0, 0);
+  if (libItem && Math.abs((libItem.dur || 0) - src.duration) > 1) { libItem.dur = src.duration; saveLib(); }
   actMain = null; drawActivity();
   setupMediaSession(); renderAll();
   if (P.segs.length) toast(`ממשיכים מ-${fmt(P.pos)} · ${P.segs.length} קטעים שמורים`);
 }
-$('#back').onclick = () => { $('#toast').hidden = true; audio.pause(); save(); closeEditor(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); renderNative(); };
+function leavePlayer() { $('#toast').hidden = true; audio.pause(); save(); closeEditor(); showView('home'); renderRecent(); renderHome(); }
+$('#back').onclick = () => uiBack();
+/* back: the phone's back button walks back through the screens (player → folder → library) */
+function pushNav() { try { history.pushState({ d: 1 }, ''); } catch (e) { } }
+function uiBack() { if (history.state && history.state.d) history.back(); else navBack(); }
+function navBack() {
+  const open = $$('.sheet').find(s => !s.hidden);
+  if (open && open.id !== 'name-sheet') { open.hidden = true; if (open.id === 'choose-sheet') open.click(); pushNav(); return; }
+  if (!$('#player').hidden) return leavePlayer();
+  if (!$('#phone').hidden) { showView('home'); renderHome(); return; }
+  if (joinMode) { setJoinMode(false); return; }
+  if (folderView !== null) { folderView = null; renderHome(); window.scrollTo(0, 0); }
+}
+window.addEventListener('popstate', navBack);
 $('#title').oninput = e => { P.title = e.target.value; save(); };
 
 /* ---------- transport ---------- */
@@ -316,8 +587,8 @@ function paintActivity() {
   const dpr = devicePixelRatio || 1; const n = actMain.length;
   if (cv.width !== Math.round(r.width * dpr)) { cv.width = r.width * dpr; cv.height = r.height * dpr; }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height); const bw = r.width / n;
-  g.fillStyle = getComputedStyle(document.body).getPropertyValue('--mut').trim() || '#889';
-  g.globalAlpha = 0.35;
+  const cs = getComputedStyle(cv); g.fillStyle = cs.getPropertyValue('--bar').trim() || '#889';
+  g.globalAlpha = +(cs.getPropertyValue('--bar-a').trim() || 0.35);
   for (let k = 0; k < n; k++) { const h = 3 + actMain[k] * (r.height - 10); g.fillRect(k * bw, (r.height - h) / 2, Math.max(1, bw - 1), h); }
 }
 window.addEventListener('resize', () => { paintActivity(); if (editId) drawZoom(); });
@@ -380,7 +651,7 @@ function renderTimelineSegs() {
   P.segs.forEach((s, i) => {
     const left = s.start / d * 100, width = Math.max(0.5, (segEnd(s) - s.start) / d * 100);
     const el = document.createElement('div'); el.className = 'tl-seg';
-    el.style.cssText = `left:${left}%;width:${width}%;background:${colorOf(i)};border-color:${colorOf(i)}`;
+    el.style.cssText = `left:${left}%;width:${width}%;color:${colorOf(i)};border-color:${colorOf(i)}`;
     box.append(el);
     const lb = document.createElement('div'); lb.className = 'tl-seg lbl'; lb.style.cssText = `left:${left}%;width:${width}%;--sc:${colorOf(i)}`;
     const prev = P.segs[i - 1]; const gapPx = prev ? (s.start - prev.start) / d * W : 99;
@@ -569,7 +840,8 @@ document.addEventListener('keydown', e => {
 
 /* ---------- settings ---------- */
 fetch('version.json', { cache: 'no-store' }).then(r => r.json()).then(v => { $('#ver').textContent = 'גרסת ממשק ' + v.v; }).catch(() => { });
-$('#settings-btn').onclick = () => { $('#preroll').value = settings.preroll; $('#naming').value = settings.naming; $('#sheet').hidden = false; };
+$('#settings-btn').onclick = () => { $('#preroll').value = settings.preroll; $('#naming').value = settings.naming; $('#impdef').value = settings.importMode; $('#impdef-row').hidden = !libOK; $('#sheet').hidden = false; };
+$('#impdef').onchange = e => { settings.importMode = e.target.value; kvSet('settings', settings); };
 $('#sheet-close').onclick = () => $('#sheet').hidden = true;
 $('#sheet').onclick = e => { if (e.target.id === 'sheet') $('#sheet').hidden = true; };
 $('#preroll').onchange = e => { settings.preroll = +e.target.value; kvSet('settings', settings); renderMarkBtn(); };
@@ -582,14 +854,22 @@ window.addEventListener('pagehide', () => { if (P) { P.pos = now(); P.updated = 
   renderRecent();
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
   if (NATIVE) {
-    document.body.classList.add('native'); $('#native-wrap').hidden = false;
-    $('.big-btn span').textContent = 'פתח קובץ אחר…';
+    document.body.classList.add('native'); $('#web-home').hidden = true;
     try {
       N = await import('./native.js');
-      N.onChanged && N.onChanged(() => { if (!$('#home').hidden) renderNative(); });
-      N.onShared(f => { closeEditor(); if (P) { audio.pause(); save(); } loadFile(f); });
-      const f = await N.pending(); if (f) loadFile(f);
-      renderNative();
+      N.onChanged && N.onChanged(() => { if (!$('#phone').hidden) renderNative(); });
+      libOK = await N.libSupported();
+      if (libOK) {
+        LIB = Object.assign({ v: 1, folders: [], items: [] }, (await N.libIndex()) || {});
+        $('#lib').hidden = false; renderHome();
+        N.onSharedRaw(r => receiveShared(r));
+        const r = await N.pendingRaw(); if (r) receiveShared(r);
+      } else {
+        // the installed APK is older than this screen: recordings open straight from the phone, as before
+        $('#update-note').hidden = false; $('#phone-open').hidden = false;
+        N.onShared(f => { closeEditor(); if (P) { audio.pause(); save(); } libItem = null; loadFile(f); });
+        const f = await N.pending(); if (f) loadFile(f);
+      }
     } catch (e) { toast('שגיאה בחיבור לטלפון: ' + (e.message || e), null, null, 6000); }
   } else if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js');
   // opened from the share menu of another app
