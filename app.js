@@ -107,17 +107,34 @@ async function renderRecent() {
 }
 /* ---------- joining recordings that continue each other ---------- */
 const baseName = n => n.replace(/\.[^.]+$/, '');
-async function joinAndOpen(files) {
+async function joinAndOpen(files, items) {
   busy(true, `מחבר ${files.length} הקלטות…`);
   try {
     const blob = await joinAudio(files);
     const ext = (files[0].name.match(/\.[^.]+$/) || ['.m4a'])[0];
     const name = files.length === 2 ? `${baseName(files[0].name)} + ${baseName(files[1].name)}${ext}`
       : `${baseName(files[0].name)} + ${files.length - 1} המשכים${ext}`;
+    const file = new File([blob], name, { type: blob.type, lastModified: Date.now() });
+    let saved = false;
+    if (N && items) { busy(true, 'שומר את הקובץ המחובר בטלפון…');
+      try { await N.saveJoined(blob, name, blob.type || 'audio/mp4', items[0].id); saved = true; }
+      catch (e) { toast('הקובץ חובר ונפתח, אבל לא נשמר בטלפון. כדי לשמור צריך את גרסת ה-APK החדשה.', null, null, 8000); } }
     busy(false);
-    await loadFile(new File([blob], name, { type: blob.type, lastModified: Date.now() }));
-    toast(`חוברו ${files.length} הקלטות לפי הסדר`);
+    await loadFile(file);
+    if (saved || !N) showJoined(file, saved, items);
   } catch (e) { busy(false); toast(e.message || 'החיבור נכשל', null, null, 7000); }
+}
+function showJoined(file, saved, items) {
+  const n = items ? items.length : 2;
+  $('#joined-text').textContent = saved
+    ? `"${baseName(file.name)}" נשמר בטלפון, באותה תיקייה של ההקלטות. מעכשיו עובדים איתו. מה לעשות עם ${n} הקבצים המקוריים? אם תעביר אותם לסל, אנדרואיד יבקש אישור, ואפשר לשחזר אותם משם 30 יום.`
+    : `ההקלטות חוברו ונפתחו. אפשר לשמור את הקובץ המחובר, ואז לעבוד רק איתו. את המקוריים צריך למחוק ידנית.`;
+  $('#joined-trash').hidden = !saved; $('#joined-download').hidden = saved;
+  $('#joined-trash').onclick = async () => { $('#joined-sheet').hidden = true;
+    try { await N.trash(items.map(i => i.id)); } catch (e) { toast('לא הצלחתי להעביר לסל: ' + (e.message || e), null, null, 7000); } };
+  $('#joined-download').onclick = () => { $('#joined-sheet').hidden = true; downloadAll([{ blob: file, name: file.name }]); };
+  $('#joined-keep').onclick = () => { $('#joined-sheet').hidden = true; };
+  $('#joined-sheet').hidden = false;
 }
 $('#join-web').onclick = () => $('#joinpick').click();
 $('#joinpick').addEventListener('change', e => {
@@ -143,7 +160,7 @@ $('#join-cancel').onclick = () => setJoinMode(false);
 $('#join-go').onclick = async () => {
   const order = [...picked.values()].sort((x, y) => x.date - y.date); if (order.length < 2) return;
   busy(true, 'פותח את ההקלטות…');
-  try { const fs = []; for (const it of order) fs.push(await N.open(it)); busy(false); joinMode = false; picked.clear(); renderJoinState(); await joinAndOpen(fs); }
+  try { const fs = []; for (const it of order) fs.push(await N.open(it)); busy(false); joinMode = false; picked.clear(); renderJoinState(); await joinAndOpen(fs, order); }
   catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטות: ' + (e && (e.message || e)), null, null, 7000); }
 };
 let showAll = false;

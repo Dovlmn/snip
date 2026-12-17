@@ -23,3 +23,13 @@ export async function share(files, mime, title) {
     paths.push((await R.putClip({ name: files[i].name, data: await b64(files[i].blob), first: i === 0 })).path);
   await R.shareClips({ paths, mime, title });
 }
+
+/** Save a joined recording into the phone, next to the first original. Sent in chunks to keep memory low. */
+export async function saveJoined(blob, name, mime, likeId) {
+  await R.saveBegin();
+  const CH = 3 << 20;
+  for (let o = 0; o < blob.size; o += CH) await R.saveChunk({ data: await b64(blob.slice(o, o + CH)) });
+  return R.saveEnd({ name, mime, likeId });
+}
+/** Ask Android to move the originals to the trash (it shows its own confirmation). */
+export async function trash(ids) { return R.trash({ ids }); }
