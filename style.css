@@ -277,3 +277,9 @@ body.is-dragging .folder{box-shadow:0 0 0 1.5px var(--ink-3)}
   box-shadow:0 16px 30px -12px rgba(0,0,0,.45)}
 .drag-ghost b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .drag-ghost .dg-dot{width:10px;height:10px;border-radius:50%;background:var(--mark);flex:none}
+
+/* folder icons */
+.ic-folder{width:1.15em;height:1.15em;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.link-btn.with-ic{display:inline-flex;align-items:center;gap:6px}
+.rec-list .fl{display:inline-flex;align-items:center;gap:4px;vertical-align:-1px}
+.rec-list .fl .ic-folder{width:14px;height:14px;stroke-width:2}

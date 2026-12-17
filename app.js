@@ -161,6 +161,7 @@ const timeText = d => new Date(d).toLocaleTimeString('he-IL', { hour: '2-digit',
  * The recordings themselves sit in the app's private storage; LIB is their catalogue
  * (names, folders, dates), saved next to them as index.json. */
 let LIB = { v: 1, folders: [], items: [] }, libOK = false, folderView = null, libLimit = 30, libItem = null;
+const FOLDER_SVG = '<svg class="ic-folder" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>';
 const FOLDER_COLORS = ['#C4572E', '#3E7C8C', '#D99A2B', '#6F8A45', '#8E5E9E', '#B5475B', '#4F74A8', '#9A6E44'];
 let libSaving = Promise.resolve();
 function saveLib() { const snap = JSON.parse(JSON.stringify(LIB)); libSaving = libSaving.then(() => N.libSaveIndex(snap)).catch(e => toast('שמירת הספרייה נכשלה: ' + (e.message || e), null, null, 7000)); scheduleBackup(2500); return libSaving; }
@@ -286,7 +287,7 @@ async function renderHome() {
     li.querySelector('b').textContent = baseName(it.name);
     const parts = [dateText(it.date), timeText(it.date)]; if (it.dur) parts.push(fmt(it.dur));
     li.querySelector('span').textContent = parts.join(' · ');
-    if (fv === null && it.folder) { const fl = document.createElement('em'); fl.className = 'fl'; fl.textContent = folderName(it.folder); li.querySelector('.nt').append(fl); }
+    if (fv === null && it.folder) { const fl = document.createElement('em'); fl.className = 'fl'; fl.innerHTML = FOLDER_SVG; fl.append(folderName(it.folder)); li.querySelector('.nt').append(fl); }
     if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = p.segs.length === 1 ? 'רגע אחד' : `${p.segs.length} רגעים`; li.append(b); }
     if (joinMode) li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>');
     else { if (fv === null && tiles.length) dragToFolder(li, it); const mb = document.createElement('button'); mb.className = 'more'; mb.textContent = '⋯'; mb.setAttribute('aria-label', 'פעולות');
