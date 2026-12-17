@@ -165,6 +165,27 @@
   </div>
 </div>
 
+<div id="name-sheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <h3 id="name-title">שם</h3>
+    <input id="name-input" class="name-input" enterkeyhint="done" autocomplete="off">
+    <p id="name-err" class="hint" style="color:var(--rec)"></p>
+    <div class="ed-actions"><button id="name-cancel" class="soft-btn">ביטול</button><button id="name-ok" class="export-btn">שמור</button></div>
+  </div>
+</div>
+
+<div id="item-sheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <h3 id="item-title"></h3>
+    <div class="ed-actions" style="flex-direction:column">
+      <button id="item-open" class="soft-btn">פתח</button>
+      <button id="item-rename" class="soft-btn">שנה שם</button>
+      <button id="item-trash" class="soft-btn danger" style="flex:1">מחק (העבר לסל המחזור)</button>
+      <button id="item-close" class="soft-btn">סגור</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text">רגע…</p></div>
 

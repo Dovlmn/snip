@@ -33,3 +33,8 @@ export async function saveJoined(blob, name, mime, likeId) {
 }
 /** Ask Android to move the originals to the trash (it shows its own confirmation). */
 export async function trash(ids) { return R.trash({ ids }); }
+
+/** Rename the real file in the phone (Android may ask you to allow it). */
+export async function rename(id, name) { return R.rename({ id, name }); }
+/** Fires after Android's own dialogs (allow change / move to trash) close. */
+export function onChanged(cb) { R.addListener('changed', cb); }

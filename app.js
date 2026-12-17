@@ -107,13 +107,31 @@ async function renderRecent() {
 }
 /* ---------- joining recordings that continue each other ---------- */
 const baseName = n => n.replace(/\.[^.]+$/, '');
+const BAD = /[\\/:*?"<>|]/;
+function askName(title, initial, okText) {
+  return new Promise(res => {
+    const inp = $('#name-input'), err = $('#name-err');
+    $('#name-title').textContent = title; $('#name-ok').textContent = okText || 'שמור';
+    inp.value = initial; err.textContent = ''; $('#name-sheet').hidden = false;
+    setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    const done = v => { $('#name-sheet').hidden = true; inp.onkeydown = null; res(v); };
+    $('#name-ok').onclick = () => { const v = inp.value.trim();
+      if (!v) { err.textContent = 'צריך לכתוב שם'; return; }
+      if (BAD.test(v)) { err.textContent = 'בשם אסור להשתמש בתווים \\ / : * ? " < > |'; return; }
+      done(v); };
+    $('#name-cancel').onclick = () => done(null);
+    inp.onkeydown = e => { if (e.key === 'Enter') $('#name-ok').click(); };
+  });
+}
 async function joinAndOpen(files, items) {
+  const ext = (files[0].name.match(/\.[^.]+$/) || ['.m4a'])[0];
+  const suggested = files.length === 2 ? `${baseName(files[0].name)} + ${baseName(files[1].name)}` : `${baseName(files[0].name)} + ${files.length - 1} המשכים`;
+  const chosen = await askName(`שם לקובץ המחובר (${files.length} הקלטות)`, suggested, 'חבר');
+  if (!chosen) return;
   busy(true, `מחבר ${files.length} הקלטות…`);
   try {
     const blob = await joinAudio(files);
-    const ext = (files[0].name.match(/\.[^.]+$/) || ['.m4a'])[0];
-    const name = files.length === 2 ? `${baseName(files[0].name)} + ${baseName(files[1].name)}${ext}`
-      : `${baseName(files[0].name)} + ${files.length - 1} המשכים${ext}`;
+    const name = chosen + ext;
     const file = new File([blob], name, { type: blob.type, lastModified: Date.now() });
     let saved = false;
     if (N && items) { busy(true, 'שומר את הקובץ המחובר בטלפון…');
@@ -164,6 +182,32 @@ $('#join-go').onclick = async () => {
   catch (e) { busy(false); toast('לא הצלחתי לפתוח את ההקלטות: ' + (e && (e.message || e)), null, null, 7000); }
 };
 let showAll = false;
+function itemMenu(it, li) {
+  $('#item-title').textContent = baseName(it.name); $('#item-sheet').hidden = false;
+  const close = () => $('#item-sheet').hidden = true;
+  $('#item-close').onclick = close;
+  $('#item-open').onclick = () => { close(); li.click(); };
+  $('#item-rename').onclick = async () => { close();
+    const ext = (it.name.match(/\.[^.]+$/) || [''])[0];
+    const v = await askName('שם חדש להקלטה', baseName(it.name)); if (!v || v + ext === it.name) return;
+    try {
+      await N.rename(it.id, v + ext);
+      await moveMarks(it.name + '|' + it.size, v + ext, it.size, baseName(it.name), v);
+      toast('השם שונה'); renderNative();
+    } catch (e) { toast((e && (e.message || '')).includes('cancelled') ? 'שינוי השם בוטל' : 'לא הצלחתי לשנות את השם: ' + (e.message || e), null, null, 7000); }
+  };
+  $('#item-trash').onclick = async () => { close();
+    try { await N.trash([it.id]); } catch (e) { toast('לא הצלחתי למחוק: ' + (e.message || e), null, null, 7000); } };
+}
+// marks are kept per file name, so they move with a renamed file
+async function moveMarks(oldId, newName, size, oldBase, newBase) {
+  const p = await dbGet(oldId); if (!p) return;
+  await dbDel(oldId);
+  p.id = newName + '|' + size; p.fileName = newName; if (p.title === oldBase) p.title = newBase;
+  await dbPut(p);
+}
+$('#item-sheet').onclick = e => { if (e.target.id === 'item-sheet') $('#item-sheet').hidden = true; };
+
 async function renderNative() {
   if (!N) return;
   const ul = $('#native-list'), msg = $('#native-msg');
@@ -180,6 +224,8 @@ async function renderNative() {
     li.querySelector('span').textContent = `${new Date(it.date).toLocaleDateString('he-IL')} · ${new Date(it.date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })} · ${fmt(it.duration)}`;
     if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${p.segs.length} קטעים`; li.append(b); }
     li.dataset.id = String(it.id);
+    if (!joinMode) { const mb = document.createElement('button'); mb.className = 'more'; mb.textContent = '⋯'; mb.setAttribute('aria-label', 'פעולות');
+      mb.onclick = ev => { ev.stopPropagation(); itemMenu(it, li); }; li.append(mb); }
     if (joinMode) li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>');
     li.onclick = async () => {
       if (joinMode) { const k = String(it.id); if (picked.has(k)) picked.delete(k); else picked.set(k, it); renderJoinState(); return; }
@@ -215,7 +261,7 @@ async function loadFile(f) {
   setupMediaSession(); renderAll();
   if (P.segs.length) toast(`ממשיכים מ-${fmt(P.pos)} · ${P.segs.length} קטעים שמורים`);
 }
-$('#back').onclick = () => { audio.pause(); save(); closeEditor(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); renderNative(); };
+$('#back').onclick = () => { $('#toast').hidden = true; audio.pause(); save(); closeEditor(); $('#player').hidden = true; $('#home').hidden = false; renderRecent(); renderNative(); };
 $('#title').oninput = e => { P.title = e.target.value; save(); };
 
 /* ---------- transport ---------- */
@@ -540,6 +586,7 @@ window.addEventListener('pagehide', () => { if (P) { P.pos = now(); P.updated = 
     $('.big-btn span').textContent = 'פתח קובץ אחר…';
     try {
       N = await import('./native.js');
+      N.onChanged && N.onChanged(() => { if (!$('#home').hidden) renderNative(); });
       N.onShared(f => { closeEditor(); if (P) { audio.pause(); save(); } loadFile(f); });
       const f = await N.pending(); if (f) loadFile(f);
       renderNative();
