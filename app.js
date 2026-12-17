@@ -246,7 +246,7 @@ async function renderHome() {
   const saved = new Map((await dbAll()).map(p => [p.id, p]));
   const fv = folderView;
   $('#folder-head').hidden = fv === null; $('#folders-sec').hidden = fv !== null || joinMode || !LIB.items.length && !LIB.folders.length;
-  $('#import-btn').hidden = joinMode;
+  $('#import-dock').hidden = joinMode; document.body.classList.toggle('in-folder', fv !== null);
   if (fv !== null) {
     $('#folder-title').textContent = fv === '' ? 'ללא תיקייה' : folderName(fv);
     const n = inFolder(fv).length; $('#folder-sub').textContent = n === 1 ? 'הקלטה אחת' : `${n} הקלטות`;
