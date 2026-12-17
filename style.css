@@ -175,11 +175,11 @@ h2{font-family:var(--serif);font-weight:600;font-size:21px;margin:0}
 .chip{background:var(--btn);border-radius:999px;padding:5px 14px;font-size:14px;color:var(--on-ink-mut);font-variant-numeric:tabular-nums}
 
 /* chips: quick jump to each segment */
-.chips{display:flex;gap:7px;overflow-x:auto;padding:0 16px 4px;margin:0 -16px 14px;scrollbar-width:none}
+.chips{direction:ltr;display:flex;gap:7px;overflow-x:auto;padding:0 16px 4px;margin:0 -16px 14px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
-.chips .c{flex:none;display:flex;align-items:center;gap:7px;padding:7px 13px 7px 11px;border-radius:999px;background:var(--bg);box-shadow:0 0 0 1px var(--line);font-size:14.5px;max-width:190px;white-space:nowrap}
+.chips .c{flex:none;direction:ltr;display:flex;align-items:center;gap:7px;padding:7px 13px 7px 11px;border-radius:999px;background:var(--bg);box-shadow:0 0 0 1px var(--line);font-size:14.5px;max-width:190px;white-space:nowrap}
 .chips .c b{display:grid;place-items:center;min-width:20px;height:20px;border-radius:6px;background:var(--c);color:#fff;font-size:12px;font-variant-numeric:tabular-nums}
-.chips .c span{overflow:hidden;text-overflow:ellipsis}
+.chips .c span{overflow:hidden;text-overflow:ellipsis;direction:rtl;unicode-bidi:isolate}
 .chips .c.cur{box-shadow:0 0 0 2px var(--c)}
 
 /* marking: the one loud control */

@@ -783,7 +783,8 @@ function renderTimelineSegs() {
 }
 function renderChips() {
   const box = $('#chips'); box.innerHTML = ''; box.hidden = !P.segs.length;
-  P.segs.forEach((s, i) => {
+  // left to right, like the recording itself
+  P.segs.map((s, i) => [s, i]).sort((x, y) => x[0].start - y[0].start).forEach(([s, i]) => {
     const c = document.createElement('button'); c.className = 'c'; c.dataset.id = s.id; c.style.setProperty('--c', colorOf(i));
     c.innerHTML = `<b>${i + 1}</b><span></span>`; c.querySelector('span').textContent = s.name || fmt(s.start);
     c.onclick = () => { seek(s.start); if (audio.paused) audio.play(); };
