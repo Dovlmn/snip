@@ -258,7 +258,7 @@ async function renderHome() {
   if (inFolder('').length && LIB.folders.length) tiles.push({ id: '', name: 'ללא תיקייה', color: null });
   for (const f of tiles) {
     const items = inFolder(f.id).sort(byDate);
-    const b = document.createElement('button'); b.className = 'folder';
+    const b = document.createElement('button'); b.className = 'folder'; b.dataset.fid = f.id;
     b.innerHTML = '<span class="fi"></span><span class="ft"><b></b><small></small></span>';
     const fi = b.querySelector('.fi');
     fi.textContent = f.color === null ? '…' : (f.name.trim()[0] || '?');
@@ -269,6 +269,7 @@ async function renderHome() {
     box.append(b);
   }
   if (!tiles.length) box.innerHTML = '<p class="hint folders-hint">אפשר לפתוח תיקייה לכל מטופל ולשמור בה את הפגישות שלו.</p>';
+  else if (!settings.dragTip && LIB.items.length) box.insertAdjacentHTML('beforeend', '<p class="hint drag-tip">טיפ: לוחצים לחיצה ארוכה על הקלטה וגוררים אותה אל תיקייה.</p>');
 
   // recordings
   const list = (fv === null ? [...LIB.items] : inFolder(fv)).sort(byDate);
@@ -288,9 +289,10 @@ async function renderHome() {
     if (fv === null && it.folder) { const fl = document.createElement('em'); fl.className = 'fl'; fl.textContent = folderName(it.folder); li.querySelector('.nt').append(fl); }
     if (p && p.segs.length) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = p.segs.length === 1 ? 'רגע אחד' : `${p.segs.length} רגעים`; li.append(b); }
     if (joinMode) li.insertAdjacentHTML('afterbegin', '<span class="sel"></span>');
-    else { const mb = document.createElement('button'); mb.className = 'more'; mb.textContent = '⋯'; mb.setAttribute('aria-label', 'פעולות');
+    else { if (fv === null && tiles.length) dragToFolder(li, it); const mb = document.createElement('button'); mb.className = 'more'; mb.textContent = '⋯'; mb.setAttribute('aria-label', 'פעולות');
       mb.onclick = ev => { ev.stopPropagation(); itemMenu(it); }; li.append(mb); }
     li.onclick = () => {
+      if (li.dataset.dragged) return;
       if (joinMode) { if (picked.has(it.id)) picked.delete(it.id); else picked.set(it.id, it); renderJoinState(); return; }
       openLib(it);
     };
@@ -309,6 +311,57 @@ async function renderHome() {
   renderJoinState(); renderBackup();
 }
 $('#lib-more').onclick = () => { libLimit = 1e9; renderHome(); };
+
+/* drag a recording onto a folder: long-press, then move the finger */
+let drag = null;
+function dragToFolder(li, it) {
+  li.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || e.target.closest('.more')) return;
+    const t = e.touches[0], x0 = t.clientX, y0 = t.clientY;
+    const timer = setTimeout(() => startDrag(li, it, x0, y0), 380);
+    const cancel = ev => { const u = ev.touches && ev.touches[0];
+      if (!drag && (!u || Math.hypot(u.clientX - x0, u.clientY - y0) > 9)) { clearTimeout(timer); off(); } };
+    const end = () => { clearTimeout(timer); off(); };
+    const off = () => { li.removeEventListener('touchmove', cancel); li.removeEventListener('touchend', end); li.removeEventListener('touchcancel', end); };
+    li.addEventListener('touchmove', cancel, { passive: true }); li.addEventListener('touchend', end); li.addEventListener('touchcancel', end);
+  }, { passive: true });
+}
+function startDrag(li, it, x, y) {
+  vibrate(18);
+  const g = document.createElement('div'); g.className = 'drag-ghost';
+  g.innerHTML = '<span class="dg-dot"></span><b></b>'; g.querySelector('b').textContent = baseName(it.name);
+  document.body.append(g); li.classList.add('dragging'); document.body.classList.add('is-dragging');
+  drag = { it, li, g, x, y, over: null, raf: 0 };
+  moveDrag(x, y); drag.raf = requestAnimationFrame(autoScroll);
+}
+function moveDrag(x, y) {
+  drag.x = x; drag.y = y; drag.g.style.transform = `translate(${x}px, ${y}px)`;
+  const el = document.elementFromPoint(x, y); const f = el && el.closest('.folder');
+  if (f !== drag.over) { if (drag.over) drag.over.classList.remove('drop'); drag.over = f; if (f) { f.classList.add('drop'); vibrate(8); } }
+}
+function autoScroll() {
+  if (!drag) return;
+  const h = innerHeight, y = drag.y; let v = 0;
+  if (y < 130) v = -Math.ceil((130 - y) / 8); else if (y > h - 150) v = Math.ceil((y - (h - 150)) / 8);
+  if (v) { scrollBy(0, v); moveDrag(drag.x, drag.y); }
+  drag.raf = requestAnimationFrame(autoScroll);
+}
+async function endDrag(drop) {
+  const d = drag; drag = null; cancelAnimationFrame(d.raf);
+  d.g.remove(); d.li.classList.remove('dragging'); document.body.classList.remove('is-dragging');
+  if (d.over) d.over.classList.remove('drop');
+  d.li.dataset.dragged = '1'; setTimeout(() => delete d.li.dataset.dragged, 400);
+  if (!drop || !d.over) return;
+  const fid = d.over.dataset.fid;
+  if ((d.it.folder || '') === fid) return toast('ההקלטה כבר בתיקייה הזו');
+  const was = d.it.folder || ''; d.it.folder = fid;
+  if (!settings.dragTip) { settings.dragTip = true; kvSet('settings', settings); }
+  await saveLib(); renderHome();
+  toast(fid ? 'הועבר ל' + folderName(fid) : 'הועבר ל"ללא תיקייה"', 'בטל', async () => { d.it.folder = was; await saveLib(); renderHome(); });
+}
+document.addEventListener('touchmove', e => { if (!drag) return; e.preventDefault(); const t = e.touches[0]; moveDrag(t.clientX, t.clientY); }, { passive: false });
+document.addEventListener('touchend', () => { if (drag) endDrag(true); });
+document.addEventListener('touchcancel', () => { if (drag) endDrag(false); });
 $('#folder-back').onclick = () => uiBack();
 
 async function openLib(it) {

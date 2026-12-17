@@ -264,3 +264,16 @@ h2{font-family:var(--serif);font-weight:600;font-size:21px;margin:0}
 .bk-actions .soft-btn{flex:1 1 auto;background:var(--bg);padding:10px 12px;font-size:14.5px}
 .note-btn{border:0;cursor:pointer;font:inherit}
 body.in-folder .folder-head{margin-top:22px}
+
+/* dragging a recording onto a folder */
+.rec-list li{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.rec-list li.dragging{opacity:.35}
+.drag-tip{grid-column:1/-1;margin:2px 4px 0;font-size:13px}
+.folder{transition:transform .15s ease,box-shadow .15s ease,background .15s ease}
+body.is-dragging .folder{box-shadow:0 0 0 1.5px var(--ink-3)}
+.folder.drop{transform:scale(1.05);background:var(--acc-soft);box-shadow:0 0 0 2px var(--acc2),0 14px 26px -14px rgba(74,52,38,.5)}
+.drag-ghost{position:fixed;left:0;top:0;z-index:50;pointer-events:none;display:flex;align-items:center;gap:8px;max-width:70vw;
+  margin:-58px 0 0 -40px;padding:10px 14px;border-radius:14px;background:var(--solid);color:var(--on-solid);font-size:15px;
+  box-shadow:0 16px 30px -12px rgba(0,0,0,.45)}
+.drag-ghost b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.drag-ghost .dg-dot{width:10px;height:10px;border-radius:50%;background:var(--mark);flex:none}
