@@ -1,5 +1,5 @@
 // רגע אחד — offline shell. Caches only the app's own files — never audio.
-const V = 'snip-v9';
+const V = 'snip-v10';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'cutter.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable.png', 'version.json', 'rubik-hebrew-400.woff2', 'rubik-hebrew-500.woff2', 'rubik-hebrew-600.woff2', 'rubik-hebrew-700.woff2', 'rubik-latin-400.woff2', 'rubik-latin-500.woff2', 'rubik-latin-600.woff2', 'rubik-latin-700.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

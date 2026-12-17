@@ -27,6 +27,7 @@
       <h1>רגע אחד</h1>
       <p class="tag">הרגעים החשובים מהפגישה, בכף היד.</p>
     </div>
+    <button id="home-settings" class="icon-btn" aria-label="הגדרות וגיבוי" hidden>⚙</button>
   </header>
 
   <div id="update-note" class="note" hidden>
@@ -58,10 +59,17 @@
     <ul id="lib-list" class="rec-list"></ul>
     <button id="lib-more" class="link-btn center-btn" hidden></button>
 
+    <div id="backup-note" class="note soft" hidden>
+      <b>הספרייה עוד לא מגובה</b>
+      <p>אם האפליקציה תימחק או שהטלפון יוחלף, ההקלטות יאבדו. גיבוי אוטומטי שומר עותק בתיקייה בטלפון, ומעדכן אותו לבד אחרי כל שינוי.</p>
+      <button id="bk-setup" class="note-btn">הגדרת גיבוי אוטומטי</button>
+    </div>
+
     <div id="lib-empty" class="empty" hidden>
       <div class="empty-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <h3 id="empty-title">הספרייה עוד ריקה</h3>
       <p id="empty-text">מייבאים לכאן את הקלטות הפגישות. מכאן הן נשמרות רק באפליקציה, ואפשר לסדר אותן בתיקייה לכל מטופל.</p>
+      <button id="restore-empty" class="link-btn center-btn" hidden>יש לך גיבוי? שחזור הספרייה מגיבוי</button>
     </div>
   </div>
 
@@ -196,6 +204,15 @@
     <label class="row">מה כוללים בשם כל קובץ
       <select id="naming"><option value="full">שם ההקלטה + מספר + שם הקטע</option><option value="seg">שם הקטע בלבד</option></select>
     </label>
+    <div id="backup-sec" class="backup-sec" hidden>
+      <h4>גיבוי אוטומטי</h4>
+      <p id="bk-status" class="bk-status"></p>
+      <div class="bk-actions">
+        <button id="bk-pick" class="soft-btn">בחירת תיקייה</button>
+        <button id="bk-now" class="soft-btn">גיבוי עכשיו</button>
+        <button id="bk-restore" class="soft-btn">שחזור מהגיבוי</button>
+      </div>
+    </div>
     <label class="row" id="impdef-row" hidden>בייבוא מהרשמקול
       <select id="impdef"><option value="ask">לשאול בכל פעם</option><option value="move">להעביר (המקור עובר לסל)</option><option value="copy">לשכפל (המקור נשאר)</option></select>
     </label>

@@ -46,7 +46,7 @@ const segIndex = s => P.segs.indexOf(s);
 const segEnd = s => s.end ?? now();
 const curSeg = () => { const t = now(); return P && P.segs.find(s => t >= s.start && t < segEnd(s)); };
 
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { if (P) { P.pos = now(); P.updated = Date.now(); dbPut(P); } }, 400); }
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { if (P) { P.pos = now(); P.updated = Date.now(); dbPut(P); if (libItem && typeof scheduleBackup === 'function') scheduleBackup(20000); } }, 400); }
 function toast(msg, action, fn, ms = 3500) {
   const t = $('#toast'); t.innerHTML = ''; t.append(msg);
   if (action) { const b = document.createElement('button'); b.textContent = action; b.onclick = () => { t.hidden = true; fn(); }; t.append(b); }
@@ -163,7 +163,75 @@ const timeText = d => new Date(d).toLocaleTimeString('he-IL', { hour: '2-digit',
 let LIB = { v: 1, folders: [], items: [] }, libOK = false, folderView = null, libLimit = 30, libItem = null;
 const FOLDER_COLORS = ['#C4572E', '#3E7C8C', '#D99A2B', '#6F8A45', '#8E5E9E', '#B5475B', '#4F74A8', '#9A6E44'];
 let libSaving = Promise.resolve();
-function saveLib() { const snap = JSON.parse(JSON.stringify(LIB)); libSaving = libSaving.then(() => N.libSaveIndex(snap)).catch(e => toast('שמירת הספרייה נכשלה: ' + (e.message || e), null, null, 7000)); return libSaving; }
+function saveLib() { const snap = JSON.parse(JSON.stringify(LIB)); libSaving = libSaving.then(() => N.libSaveIndex(snap)).catch(e => toast('שמירת הספרייה נכשלה: ' + (e.message || e), null, null, 7000)); scheduleBackup(2500); return libSaving; }
+
+/* ---------- automatic backup: mirrors the library into a folder the user chose ---------- */
+let BK = null, bkTimer = null, bkRunning = null;
+function scheduleBackup(ms) { if (!BK || !BK.on) return; clearTimeout(bkTimer); bkTimer = setTimeout(runBackup, ms); }
+async function runBackup(loud) {
+  clearTimeout(bkTimer); if (!BK || !BK.on) return;
+  if (bkRunning) { await bkRunning.catch(() => { }); }
+  bkRunning = (async () => {
+    await libSaving;
+    const keys = new Set(LIB.items.map(i => i.name + '|' + i.size));
+    const marks = (await dbAll()).filter(p => keys.has(p.id));
+    const r = await N.backupSync(LIB, marks); BK.last = r.last; renderBackup();
+    if (loud) toast(r.copied ? `הגיבוי עודכן (${r.copied} הקלטות חדשות)` : 'הגיבוי מעודכן');
+  })();
+  try { await bkRunning; } catch (e) {
+    const info = await N.backupInfo(); if (info) BK = info; renderBackup();
+    toast(BK && !BK.on ? 'אין יותר גישה לתיקיית הגיבוי. צריך לבחור אותה שוב בהגדרות.' : 'הגיבוי נכשל: ' + (e.message || e), null, null, 8000);
+  } finally { bkRunning = null; }
+}
+const agoText = t => { if (!t) return 'עוד לא'; const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'עכשיו' : m < 60 ? `לפני ${m} דק׳` : new Date(t).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+function renderBackup() {
+  const sup = !!BK;
+  $('#home-settings').hidden = !libOK; $('#backup-sec').hidden = !sup;
+  $('#backup-note').hidden = !sup || BK.on || !LIB.items.length || folderView !== null;
+  $('#restore-empty').hidden = !sup || LIB.items.length > 0;
+  if (!sup) return;
+  const st = $('#bk-status'); st.innerHTML = '';
+  if (BK.on) { st.append('פעיל. תיקייה: '); const b = document.createElement('b'); b.textContent = BK.folder; st.append(b, document.createElement('br'), 'עדכון אחרון: ' + agoText(BK.last)); }
+  else st.textContent = 'כבוי. בוחרים תיקייה בטלפון (אפשר ליצור חדשה, למשל "גיבוי רגע אחד"), ומשם הגיבוי מתעדכן לבד. התיקייה נשארת גם אם האפליקציה נמחקת.';
+  $('#bk-pick').textContent = BK.on ? 'החלפת תיקייה' : 'בחירת תיקייה';
+  $('#bk-now').hidden = !BK.on; $('#bk-restore').hidden = !BK.on;
+}
+async function pickBackup() {
+  let r; try { r = await N.backupPick(); } catch (e) { if (!String(e.message || e).includes('cancel')) toast('בחירת התיקייה נכשלה: ' + (e.message || e), null, null, 7000); return; }
+  BK = Object.assign(BK || {}, r, { on: true }); renderBackup();
+  if (r.hasBackup && !LIB.items.length) {
+    const ok = await choose('נמצא גיבוי בתיקייה', [{ label: 'שחזור הספרייה מהגיבוי', value: true, main: true }], 'בתיקייה הזו כבר יש גיבוי של רגע אחד. לשחזר ממנו את ההקלטות, התיקיות והרגעים שסימנת?');
+    if (ok) return restoreBackup();
+  } else if (r.hasBackup) {
+    const v = await choose('בתיקייה הזו כבר יש גיבוי', [{ label: 'לשחזר ממנו מה שחסר כאן', value: 'restore', main: true }, { label: 'לגבות לתוכה את הספרייה הנוכחית', sub: 'הגיבוי הקודם יוחלף', value: 'sync' }]);
+    if (v === 'restore') return restoreBackup();
+    if (!v) return;
+  }
+  busy(true, 'מגבה את הספרייה…'); await runBackup(true); busy(false);
+}
+async function restoreBackup() {
+  busy(true, 'משחזר מהגיבוי…');
+  try {
+    const r = await N.backupRestore();
+    const have = new Set(LIB.items.map(i => i.id)), haveF = new Set(LIB.folders.map(f => f.id));
+    let n = 0;
+    for (const f of r.index.folders || []) if (!haveF.has(f.id)) LIB.folders.push(f);
+    for (const it of r.index.items || []) if (!have.has(it.id)) { LIB.items.push(it); n++; }
+    for (const p of r.marks || []) { const cur = await dbGet(p.id); if (!cur || (p.updated || 0) > (cur.updated || 0)) await dbPut(p); }
+    await N.libSaveIndex(LIB); busy(false); renderHome();
+    toast(n ? (n === 1 ? 'שוחזרה הקלטה אחת' : `שוחזרו ${n} הקלטות`) : 'הכול כבר היה כאן. לא היה מה לשחזר.', null, null, 5000);
+    scheduleBackup(1500);
+  } catch (e) { busy(false); toast('השחזור נכשל: ' + (e.message || e), null, null, 8000); }
+}
+$('#bk-setup').onclick = () => pickBackup();
+$('#bk-pick').onclick = () => { $('#sheet').hidden = true; pickBackup(); };
+$('#bk-now').onclick = async () => { $('#sheet').hidden = true; busy(true, 'מגבה…'); await runBackup(true); busy(false); };
+$('#bk-restore').onclick = () => { $('#sheet').hidden = true; restoreBackup(); };
+$('#restore-empty').onclick = async () => { if (BK && BK.on) return restoreBackup();
+  pickBackup(); };
+$('#home-settings').onclick = () => $('#settings-btn').onclick();
+document.addEventListener('visibilitychange', () => { if (document.hidden && bkTimer) runBackup(); });
 const folderOf = id => LIB.folders.find(f => f.id === id);
 const folderName = id => (folderOf(id) || {}).name || '';
 const inFolder = id => LIB.items.filter(i => (i.folder || '') === id);
@@ -238,7 +306,7 @@ async function renderHome() {
       ? 'מייבאים לכאן את הקלטות הפגישות. מכאן הן נשמרות רק באפליקציה, ואפשר לסדר אותן בתיקייה לכל מטופל.'
       : 'לוחצים "ייבוא הקלטה" כדי להוסיף לכאן פגישות, או מעבירים לכאן הקלטה מהספרייה דרך ⋯.';
   }
-  renderJoinState();
+  renderJoinState(); renderBackup();
 }
 $('#lib-more').onclick = () => { libLimit = 1e9; renderHome(); };
 $('#folder-back').onclick = () => uiBack();
@@ -519,7 +587,7 @@ async function loadFile(f) {
   setupMediaSession(); renderAll();
   if (P.segs.length) toast(`ממשיכים מ-${fmt(P.pos)} · ${P.segs.length} קטעים שמורים`);
 }
-function leavePlayer() { $('#toast').hidden = true; audio.pause(); save(); closeEditor(); showView('home'); renderRecent(); renderHome(); }
+function leavePlayer() { $('#toast').hidden = true; audio.pause(); save(); closeEditor(); showView('home'); renderRecent(); renderHome(); if (libItem) scheduleBackup(3000); }
 $('#back').onclick = () => uiBack();
 /* back: the phone's back button walks back through the screens (player → folder → library) */
 function pushNav() { try { history.pushState({ d: 1 }, ''); } catch (e) { } }
@@ -840,7 +908,7 @@ document.addEventListener('keydown', e => {
 
 /* ---------- settings ---------- */
 fetch('version.json', { cache: 'no-store' }).then(r => r.json()).then(v => { $('#ver').textContent = 'גרסת ממשק ' + v.v; }).catch(() => { });
-$('#settings-btn').onclick = () => { $('#preroll').value = settings.preroll; $('#naming').value = settings.naming; $('#impdef').value = settings.importMode; $('#impdef-row').hidden = !libOK; $('#sheet').hidden = false; };
+$('#settings-btn').onclick = () => { $('#preroll').value = settings.preroll; $('#naming').value = settings.naming; $('#impdef').value = settings.importMode; $('#impdef-row').hidden = !libOK; renderBackup(); $('#sheet').hidden = false; };
 $('#impdef').onchange = e => { settings.importMode = e.target.value; kvSet('settings', settings); };
 $('#sheet-close').onclick = () => $('#sheet').hidden = true;
 $('#sheet').onclick = e => { if (e.target.id === 'sheet') $('#sheet').hidden = true; };
@@ -861,6 +929,7 @@ window.addEventListener('pagehide', () => { if (P) { P.pos = now(); P.updated = 
       libOK = await N.libSupported();
       if (libOK) {
         LIB = Object.assign({ v: 1, folders: [], items: [] }, (await N.libIndex()) || {});
+        BK = await N.backupInfo();
         $('#lib').hidden = false; renderHome();
         N.onSharedRaw(r => receiveShared(r));
         const r = await N.pendingRaw(); if (r) receiveShared(r);

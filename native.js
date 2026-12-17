@@ -60,3 +60,9 @@ export async function libOpen(it) { const r = await R.libPath({ file: it.file })
 export async function libDelete(files) { return R.libDelete({ files }); }
 export async function libShare(it, mime) { return R.libShare({ file: it.file, name: it.name, mime }); }
 export async function libExport(it, mime) { return R.libExport({ file: it.file, name: it.name, mime }); }
+
+/* ---------- automatic backup to a folder on the phone ---------- */
+export async function backupInfo() { try { return await R.backupInfo(); } catch (e) { return null; } }
+export async function backupPick() { return R.backupPick(); }
+export async function backupSync(index, marks) { return R.backupSync({ index: JSON.stringify(index), marks: JSON.stringify(marks) }); }
+export async function backupRestore() { const r = await R.backupRestore(); return { index: JSON.parse(r.index || '{}'), marks: JSON.parse(r.marks || '[]'), copied: r.copied }; }
