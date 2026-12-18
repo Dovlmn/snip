@@ -86,6 +86,38 @@ async function loudness(t0, t1, n, onPart) {
   return src.activity ? src.activity(t0, t1, n) : new Float32Array(n).fill(0.5);
 }
 
+/* ---------- updating the installed app (the part that a web update cannot change) ---------- */
+let APP = null;
+const apkUrl = ch => 'https://github.com/Dovlmn/snip-android/releases/latest/download/' + (ch === 'stable' ? 'regaechad.apk' : 'snip.apk');
+async function checkAppUpdate() {
+  APP = await N.appInfo();
+  let need = 0; try { need = (await (await fetch('version.json', { cache: 'no-store' })).json()).apk || 0; } catch (e) { }
+  if (!APP || (need && APP.versionCode < need)) showUpdate(APP);
+}
+function showUpdate(info) {
+  $('#update-note').hidden = false;
+  $('#update-go').onclick = async () => {
+    if (!info) { location.href = apkUrl('dev'); return; }
+    try {
+      busy(true, 'מוריד את הגרסה החדשה…');
+      const r = await N.updateApk(apkUrl(info.channel)); busy(false);
+      if (r.needPermission) toast('מאשרים "התקנה ממקור זה" לרגע אחד, חוזרים לכאן ולוחצים שוב "עדכון עכשיו"', null, null, 10000);
+    } catch (e) { busy(false); toast('העדכון נכשל: ' + (e.message || e), null, null, 8000); }
+  };
+}
+
+/* ---------- first run: terms, then the permissions the app needs, one at a time ---------- */
+async function firstRun() {
+  if (await kvGet('welcomed')) return;
+  const w = $('#welcome'); w.hidden = false;
+  const go = n => { if (n === 'done') { w.hidden = true; kvSet('welcomed', Date.now()); renderHome(); return; }
+    if (n === '3' && BK && BK.on) return go('done');
+    $$('.w-step').forEach(s => s.hidden = s.dataset.step !== n); w.scrollTop = 0; };
+  $$('#welcome [data-next]').forEach(b => b.onclick = () => go(b.dataset.next));
+  $('#w-audio').onclick = async () => { const ok = await N.askAudio(); if (!ok) toast('אפשר לאשר את זה גם אחר כך, כשמייבאים מהרשמקול'); go('3'); };
+  $('#w-backup').onclick = async () => { await pickBackup(); go('done'); };
+}
+
 /* ---------- choosers (one sheet for menus and confirmations) ---------- */
 function choose(title, opts, text) {
   return new Promise(res => {
@@ -986,11 +1018,12 @@ window.addEventListener('pagehide', () => { if (P) { P.pos = now(); P.updated = 
         LIB = Object.assign({ v: 1, folders: [], items: [] }, (await N.libIndex()) || {});
         BK = await N.backupInfo();
         $('#lib').hidden = false; renderHome();
+        checkAppUpdate(); firstRun();
         N.onSharedRaw(r => receiveShared(r));
         const r = await N.pendingRaw(); if (r) receiveShared(r);
       } else {
         // the installed APK is older than this screen: recordings open straight from the phone, as before
-        $('#update-note').hidden = false; $('#phone-open').hidden = false;
+        showUpdate(null); $('#phone-open').hidden = false;
         N.onShared(f => { closeEditor(); if (P) { audio.pause(); save(); } libItem = null; loadFile(f); });
         const f = await N.pending(); if (f) loadFile(f);
       }

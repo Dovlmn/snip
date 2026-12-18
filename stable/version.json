@@ -1,0 +1,24 @@
+{
+ "v": 15,
+ "files": [
+  "index.html",
+  "style.css",
+  "app.js",
+  "cutter.js",
+  "native.js",
+  "manifest.webmanifest",
+  "icon-180.png",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable.png",
+  "rubik-hebrew-400.woff2",
+  "rubik-hebrew-500.woff2",
+  "rubik-hebrew-600.woff2",
+  "rubik-hebrew-700.woff2",
+  "rubik-latin-400.woff2",
+  "rubik-latin-500.woff2",
+  "rubik-latin-600.woff2",
+  "rubik-latin-700.woff2"
+ ],
+ "apk": 11
+}

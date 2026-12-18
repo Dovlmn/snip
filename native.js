@@ -66,3 +66,8 @@ export async function backupInfo() { try { return await R.backupInfo(); } catch 
 export async function backupPick() { return R.backupPick(); }
 export async function backupSync(index, marks) { return R.backupSync({ index: JSON.stringify(index), marks: JSON.stringify(marks) }); }
 export async function backupRestore() { const r = await R.backupRestore(); return { index: JSON.parse(r.index || '{}'), marks: JSON.parse(r.marks || '[]'), copied: r.copied }; }
+
+/* ---------- the app itself ---------- */
+export async function appInfo() { try { return await R.appInfo(); } catch (e) { return null; } }
+export async function updateApk(url) { return R.updateApk({ url }); }
+export async function askAudio() { try { await R.list({ all: false }); return true; } catch (e) { return false; } }
